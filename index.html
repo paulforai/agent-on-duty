@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AGENT ON DUTY</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main class="prologue" id="prologue" hidden>
+    <div id="briefing"></div>
+    <p class="prologue-end" id="prologue-end"></p>
+    <button type="button" id="prologue-start">출근</button>
+  </main>
+
+  <main class="select" id="select" hidden>
+    <h1>AGENT ON DUTY</h1>
+    <div class="stage-list" id="stage-list"></div>
+    <div class="menu-buttons">
+      <button type="button" id="book-open"></button>
+      <button type="button" id="logbook-open"></button>
+      <button type="button" class="settings-open">설정</button>
+    </div>
+    <section class="memory" id="memory" hidden>
+      <h2>MEMORY</h2>
+      <p id="memory-note"></p>
+    </section>
+    <p class="save-warning" id="save-warning" hidden>이 브라우저에서는 기록을 저장할 수 없다. 창을 닫으면 기록이 사라진다.</p>
+  </main>
+
+  <main class="book" id="book" hidden>
+    <header>
+      <h1>SKILL BOOK</h1>
+      <button type="button" id="book-close">스테이지 선택<kbd> Esc</kbd></button>
+    </header>
+    <nav class="book-list" id="book-list" aria-label="SKILL BOOK"></nav>
+    <article class="skill-page" id="book-page" aria-live="polite"></article>
+  </main>
+
+  <main class="book logbook" id="logbook" hidden>
+    <header>
+      <h1>LOGBOOK</h1>
+      <button type="button" id="logbook-close">스테이지 선택<kbd> Esc</kbd></button>
+    </header>
+    <div class="logbook-list" id="logbook-list"></div>
+  </main>
+
+  <main class="loadout" id="loadout" hidden>
+    <p class="loadout-stage" id="loadout-stage"></p>
+    <h1>MCP</h1>
+    <p id="loadout-intro"></p>
+    <div class="loadout-body">
+      <section class="panel" aria-label="Prompt">
+        <h2>PROMPT</h2>
+        <ol id="loadout-orders"></ol>
+      </section>
+      <section class="panel" aria-label="MCP">
+        <h2>SERVER</h2>
+        <p id="loadout-rule"></p>
+        <div class="servers" id="loadout-servers"></div>
+      </section>
+    </div>
+    <div class="loadout-buttons">
+      <button type="button" id="loadout-start"></button>
+      <button type="button" id="loadout-leave">스테이지 선택<kbd> Esc</kbd></button>
+    </div>
+  </main>
+
+  <main class="terminal" id="play" hidden>
+    <header class="resources">
+      <span><span data-label="tokens">Tokens</span> <b id="tokens"></b> <b class="spending" id="spending"></b></span>
+      <span><span data-label="context">Context</span> <b id="context"></b></span>
+      <span><span data-label="trust">Trust</span> <b id="trust"></b></span>
+      <span class="stage-name" id="stage-name"></span>
+      <span class="controls">
+        <button type="button" id="pause"></button>
+        <button type="button" id="restart-now">다시 시작<kbd> R 길게</kbd></button>
+        <button type="button" id="leave">스테이지 선택</button>
+        <button type="button" class="settings-open" aria-label="설정" title="설정">⚙</button>
+      </span>
+    </header>
+
+    <section class="panel orders" aria-label="Prompt">
+      <h2>PROMPT</h2>
+      <div class="card current" id="order-card">
+        <p id="order-current"></p>
+        <p class="loop" id="loop" hidden><span id="loop-ring">↻</span> <span id="loop-text"></span></p>
+        <ol class="plan" id="plan" hidden></ol>
+        <b class="stamp" id="stamp" hidden>KNOWLEDGE CUTOFF</b>
+        <div class="clock" id="clock">
+          <span id="clock-text"></span>
+          <div class="track"><div class="fill" id="clock-fill"></div></div>
+        </div>
+      </div>
+      <h2>NEXT</h2>
+      <p class="card next" id="order-next"></p>
+      <h2>OUTPUT <b class="output-tag" id="output-tag"></b></h2>
+      <p class="card output" id="last-output" aria-live="polite"></p>
+    </section>
+
+    <section class="panel window" aria-label="Context Window">
+      <h2>CONTEXT WINDOW <b class="rot" id="rot" hidden>CONTEXT ROT</b></h2>
+      <div class="cells" id="cells"></div>
+      <div class="grounding" id="grounding" hidden>
+        <span data-label="grounding">Grounding</span>
+        <div class="track" role="img" id="grounding-track"><div class="fill" id="grounding-fill"></div></div>
+      </div>
+      <div class="inference" id="inference">
+        <span id="inference-label"></span> <i id="voice-line"></i>
+        <div class="track"><div class="fill" id="inference-fill"></div></div>
+        <div class="agents" id="agents" hidden></div>
+      </div>
+    </section>
+
+    <section class="panel commands" aria-label="Commands">
+      <h2 id="command-title"></h2>
+      <ol class="search-results" id="search-results" hidden></ol>
+      <p class="request" id="request" hidden></p>
+      <div class="command-grid" id="commands"></div>
+      <p class="limits" id="limits" hidden></p>
+      <div class="dial" id="dial">
+        <h2><span data-label="temperature">TEMPERATURE</span></h2>
+        <div class="dial-buttons" id="dial-buttons"></div>
+      </div>
+    </section>
+
+    <footer class="bottom">
+      <div class="hint" id="hint">
+        <button type="button" class="hint-icon" id="hint-icon" aria-label="힌트 (H)" title="힌트 (H)" aria-expanded="false" aria-controls="hint-bubble">?</button>
+        <div class="hint-bubble" id="hint-bubble" role="note" hidden>
+          <div id="hint-items"></div>
+          <p class="hint-close">시계는 멈춰 있다. 물음표를 다시 누르면 닫힌다<kbd> H</kbd></p>
+        </div>
+      </div>
+      <div class="notice" id="notice" role="status"></div>
+    </footer>
+
+    <div class="report" id="report" hidden>
+      <div class="report-box" role="dialog" aria-labelledby="report-title">
+        <h1 id="report-title"></h1>
+        <p id="report-reason"></p>
+        <div class="grade" id="report-grade"></div>
+        <dl id="report-numbers"></dl>
+        <p id="report-best"></p>
+        <p class="advice" id="report-advice"></p>
+        <p class="reward" id="report-reward"></p>
+        <div class="report-buttons">
+          <button type="button" id="report-continue">계속</button>
+          <button type="button" id="report-restart">다시 시작</button>
+          <button type="button" id="report-leave">스테이지 선택</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="report skill-window" id="skill" hidden>
+      <div class="report-box" role="dialog" aria-label="SKILL BOOK">
+        <article class="skill-page" id="skill-page"></article>
+        <p class="skill-note">SKILL BOOK에 담겼다. 스테이지 선택 화면에서 다시 볼 수 있다.</p>
+        <div class="report-buttons">
+          <button type="button" id="skill-next">다음 스테이지</button>
+          <button type="button" id="skill-leave">스테이지 선택</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div class="term-layer" id="term-layer" hidden>
+    <div class="term-card" role="status">
+      <p><span class="badge" id="term-badge"></span><strong id="term-en"></strong> <span id="term-ko"></span></p>
+      <p id="term-mean"></p>
+      <small>아무 키나 누르면 계속</small>
+    </div>
+  </div>
+
+  <dialog class="settings" id="settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">설정</h2>
+    <label><input type="checkbox" id="set-ko"> 한글 항상 보기</label>
+    <label><input type="checkbox" id="set-voice"> 음성 끄기</label>
+    <label>소리 크기 <input type="range" id="set-volume" min="0" max="100" step="5"> <output id="set-volume-value"></output></label>
+    <div class="settings-buttons">
+      <button type="button" id="replay-prologue">프롤로그 다시 보기</button>
+      <button type="button" id="settings-close">닫기</button>
+    </div>
+  </dialog>
+
+  <script src="data/config.js"></script>
+  <script src="data/stages.js"></script>
+  <script src="data/terms.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/progress.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
