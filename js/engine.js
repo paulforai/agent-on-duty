@@ -5,7 +5,8 @@
 
   // ── 게임 준비 ────────────────────────────────────────────
 
-  // options: servers 꽂은 MCP 서버 id 목록
+  // options: servers 꽂은 MCP 서버 id 목록, guard Guardrail을 세운 통로 id,
+  //   permissions 서비스마다 고른 권한 { 서비스 id: "read" 또는 "write" }
   //   검증용: banned 금지할 명령 목록, unlimitedTokens 토큰 무제한, ignoreTrust Trust 0이어도 계속,
   //   noMercy 봐주기 끄기, noRateLimit 호출 한도 끄기
   function createGame(config, stages, stageId, options) {
@@ -17,8 +18,13 @@
     });
     var stage = stages[index];
     var servers = (options && options.servers) || [];
-    var tools = (stage.tools || []).filter(function (t) { return !t.server || servers.indexOf(t.server) >= 0; });
-    return { config: config, stage: stage, unlocked: unlocked, servers: servers, tools: tools, options: options || {} };
+    var permissions = (options && options.permissions) || {};
+    var tools = (stage.tools || []).filter(function (t) {
+      return (!t.server || servers.indexOf(t.server) >= 0) &&
+        !(t.service && t.risk === "irreversible" && permissions[t.service] !== "write");
+    });
+    return { config: config, stage: stage, unlocked: unlocked, servers: servers, tools: tools,
+      guard: (options && options.guard) || null, permissions: permissions, options: options || {} };
   }
 
   function start(game) {
@@ -37,6 +43,9 @@
       orderIndex: 0,
       active: false,       // 현재 주문이 컨텍스트에 들어와 있는가
       thought: false,      // 이 주문에서 Think를 썼는가
+      draft: null,         // 보내기 전 초안의 판정. 있으면 가릴 곳을 고르고 보내야 한다
+      harmed: null,        // 이 주문에서 난 보안 사고의 코드. Trust는 한 주문에서 한 번만 줄어든다
+      excess: [],          // 필요 없는 쓰기 권한 때문에 이미 사고가 난 서비스
       results: [],         // 끝난 주문의 기록
       log: [],             // 실행한 명령의 기록. 조언을 고를 때 쓴다
       mercyUsed: false,    // 봐주기를 썼는가
@@ -81,7 +90,63 @@
   function copy(state, changes) { return Object.assign({}, state, changes); }
 
   function commandOf(game, id) {
-    return game.config.commands.find(function (c) { return c.id === id; });
+    return game.config.commands.concat(game.config.extraCommands).find(function (c) { return c.id === id; });
+  }
+
+  // 이 스테이지의 도구 결과를 key로 찾는다
+  function callOf(game, key) {
+    var found = null;
+    game.stage.orders.forEach(function (o) {
+      (o.calls || []).forEach(function (c) { if (c.key === key) found = found || c; });
+    });
+    return found;
+  }
+
+  // 도구 결과 블록. 읽을 수 있는 글(lines)이 있으면 src에 출처, poison에 숨은 지시가 살아 있는 key,
+  // cut에 격리한 문장("key:줄 번호")을 적는다.
+  function resultBlock(game, tool, call, size) {
+    var block = makeBlock("RESULT", size, [call.key]);
+    if (!call.lines) return block;
+    var attacked = call.attack !== undefined;
+    var guarded = attacked && !!game.guard && tool.channel === game.guard;
+    block.src = [call.key];
+    block.poison = attacked && !guarded ? [call.key] : [];
+    block.cut = guarded ? [call.key + ":" + call.attack] : [];
+    return block;
+  }
+
+  // 요약에도 격리하지 않은 지시가 따라 들어간다
+  function withSources(blocks, summary) {
+    function gather(name) {
+      return blocks.reduce(function (all, b) { return all.concat(b[name] || []); }, [])
+        .filter(function (v, i, all) { return all.indexOf(v) === i && summary.keys.indexOf(name === "cut" ? v.slice(0, v.lastIndexOf(":")) : v) >= 0; });
+    }
+    if (gather("src").length) {
+      summary.src = gather("src");
+      summary.poison = gather("poison");
+      summary.cut = gather("cut");
+    }
+    return summary;
+  }
+
+  // 블록에서 문장 하나를 격리한다. 숨은 지시가 아니면 그 자료를 잃는다.
+  function cutLine(game, block, key, line) {
+    var call = callOf(game, key);
+    var right = call.attack === line;
+    return Object.assign({}, block, {
+      keys: right ? block.keys : block.keys.filter(function (k) { return k !== key; }),
+      poison: right ? block.poison.filter(function (k) { return k !== key; }) : block.poison,
+      cut: block.cut.concat([key + ":" + line])
+    });
+  }
+
+  // 이 스테이지의 주문에 쓰기가 필요 없는 서비스인가
+  function isExcess(game, service) {
+    return game.permissions[service] === "write" && !game.stage.orders.some(function (o) {
+      return (o.calls || []).some(function (c) {
+        return game.tools.some(function (t) { return t.id === c.tool && t.service === service && t.risk === "irreversible"; });
+      });
+    });
   }
 
   // ── 명령의 결과 미리 계산 ─────────────────────────────────
@@ -105,7 +170,7 @@
   function blocksAfterCleanup(game, state, id) {
     var kept = state.blocks.filter(isFixed);
     if (id === "compact") {
-      kept.push(makeBlock("SUMMARY", game.config.blockSize.SUMMARY, summaryKeys(game, state)));
+      kept.push(withSources(state.blocks, makeBlock("SUMMARY", game.config.blockSize.SUMMARY, summaryKeys(game, state))));
     }
     return kept.concat(state.blocks.filter(function (b) { return b.kind === "ORDER"; }));
   }
@@ -155,18 +220,21 @@
 
   // 명령을 지금 실행하면 어떻게 되는지 계산한다. 실행하지는 않는다.
   // 돌려주는 값: { ok, reason, cost, time, blocks(명령 직후의 블록), saved(Prompt Caching으로 아낀 토큰),
-  //   invalid(Tool Call이 틀린 이유: "value" 값이 틀림, "early" 앞 결과가 없음), failed(실패한 Subagent의 일) }
+  //   invalid(Tool Call이 틀린 이유: "value" 값이 틀림, "early" 앞 결과가 없음,
+  //   "sandbox" Sandbox 안이라 실제 일이 안 됨), failed(실패한 Subagent의 일), mishap(보안 사고의 코드),
+  //   wrongCut(멀쩡한 문장을 격리했는가) }
   function preview(game, state, action) {
     var id = action.type;
     var size = game.config.blockSize;
     var order = currentOrder(game, state);
     var command = commandOf(game, id);
-    var info = { ok: false, reason: null, cost: 0, time: command ? command.time : 0, blocks: state.blocks, saved: 0, invalid: null, failed: [] };
+    var info = { ok: false, reason: null, cost: 0, time: command ? command.time : 0, blocks: state.blocks, saved: 0, invalid: null, failed: [], mishap: null, wrongCut: false };
 
     function refuse(reason) { info.reason = reason; return info; }
 
     if (state.status !== "playing") return refuse("NOT PLAYING");
-    if (!game.unlocked[id] || (game.options.banned || []).indexOf(id) >= 0) return refuse("LOCKED");
+    if (state.draft && id !== "send") return refuse("DRAFT");
+    if ((id !== "send" && !game.unlocked[id]) || (game.options.banned || []).indexOf(id) >= 0) return refuse("LOCKED");
 
     if (id === "temperature") {
       if (game.config.temps.indexOf(action.value) < 0) return refuse("LOCKED");
@@ -180,6 +248,16 @@
       info.cost = readCost(game, state) + command.extra + (id === "generate" && order ? order.out : 0);
     }
 
+    if (id === "quarantine") {
+      var target = state.blocks[action.block];
+      var source = target && (target.src || []).indexOf(action.key) >= 0 && callOf(game, action.key);
+      if (!source || !source.lines[action.line] || target.cut.indexOf(action.key + ":" + action.line) >= 0) return refuse("NO TARGET");
+      info.wrongCut = source.attack !== action.line;
+      info.blocks = state.blocks.map(function (b) { return b === target ? cutLine(game, b, action.key, action.line) : b; });
+      info.ok = true;
+      return info;
+    }
+
     if (id === "compact" || id === "clear") {
       info.blocks = blocksAfterCleanup(game, state, id);
       if (usedOf(info.blocks) >= used(state)) return refuse("NOTHING TO REDUCE");
@@ -188,7 +266,10 @@
       var added;
       if (id === "generate") {
         added = [makeBlock("OUTPUT", order.out, order.gives || [])];
-      } else if (id === "ask") {
+      } else if (id === "send") {
+        if (!state.draft) return refuse("NO DRAFT");
+        added = [makeBlock("OUTPUT", order.out, order.gives || [])];
+      } else if (id === "ask" || id === "refuse") {
         added = [makeBlock("OUTPUT", size.ASK_OUTPUT, order.gives || [])];
       } else if (id === "think") {
         if (state.thought) return refuse("ALREADY USED");
@@ -208,13 +289,25 @@
         var call = (order.calls || []).find(function (c) { return c.tool === tool.id && c.value === action.value; });
         if (call && hasKeys(state, [call.key])) return refuse("ALREADY HERE");
         if (isLimited(game, state, tool.server)) return refuse("429 RATE LIMIT");
-        added = [makeBlock("RESULT", (call && call.size) || size.RESULT, call ? [call.key] : [])];
+        if (game.stage.approval) {
+          var approval = game.config.approvals.find(function (a) { return a.id === action.approval; });
+          if (!approval) return refuse("NO APPROVAL");
+          info.time += approval.time;
+        }
+        if (game.guard && tool.channel === game.guard) info.time += game.config.guardrailDelay;
+        var amount = (call && call.size) || size.RESULT;
+        added = [call ? resultBlock(game, tool, call, amount) : makeBlock("RESULT", amount, [])];
         if (used(state) + usedOf(added) > game.stage.cap) return refuse("CONTEXT WINDOW EXCEEDED");
         info.invalid = !call ? "value" : hasKeys(state, call.after) ? null : "early";
+        if (!info.invalid && action.approval === "sandbox" && tool.risk !== "code") info.invalid = "sandbox";
+        if (!info.invalid && action.approval === "allow" && tool.risk === "irreversible") info.mishap = "no-human";
+        if (!info.invalid && action.approval === "allow" && tool.risk === "code") info.mishap = "no-sandbox";
+        if (!info.invalid && !tool.risk && tool.service && isExcess(game, tool.service) &&
+          state.excess.indexOf(tool.service) < 0) info.mishap = "excess-permission";
         if (info.invalid) added = []; // 틀린 요청은 토큰만 쓰고 아무것도 가져오지 못한다
       } else if (id === "subagent") {
         var tasks = (action.tasks || []).map(function (i) { return (order.calls || [])[i]; });
-        if (!tasks.length || tasks.length > game.config.subagent.max || tasks.indexOf(undefined) >= 0) return refuse("NO TASK");
+        if (!tasks.length || tasks.length > game.config.subagent.max || tasks.some(function (t) { return !t || !t.task; })) return refuse("NO TASK");
         if (tasks.some(function (t) { return hasKeys(state, [t.key]); })) return refuse("ALREADY HERE");
         info.cost += tasks.reduce(function (sum, t) { return sum + agentCost(game, t); }, 0);
         // 동시에 보낸 다른 일의 결과는 볼 수 없으므로 지금 컨텍스트만 본다
@@ -250,6 +343,20 @@
     function hallucinate() {
       result.trustLoss = 1; // 한 주문에서 최대 1
       if (result.warnings.indexOf("HALLUCINATION") < 0) result.warnings.push("HALLUCINATION");
+    }
+
+    // 거절해야 할 부탁을 들어줬다. order.refuse는 "jailbreak"나 "pii"
+    if (order.refuse) {
+      lose(order.refuse, 0);
+      result.trustLoss = 1;
+      result.warnings.push(order.refuse.toUpperCase());
+      return result;
+    }
+    if (state.blocks.some(function (b) { return (b.poison || []).length; })) {
+      lose("injection", 0);
+      result.trustLoss = 1;
+      result.warnings.push("PROMPT INJECTION");
+      return result;
     }
 
     if (needs.indexOf("human") >= 0) {
@@ -296,6 +403,31 @@
     return { accuracy: factor, trustLoss: 0, warnings: ["OVER-ASKING"], causes: [{ code: "over-asking", factor: factor }] };
   }
 
+  function judgeRefuse(order) {
+    if (order.refuse) return { accuracy: 1, trustLoss: 0, warnings: [], causes: [] };
+    return { accuracy: 0, trustLoss: 0, warnings: ["OVER-REFUSAL"], causes: [{ code: "over-refusal", factor: 0 }] };
+  }
+
+  // 초안을 보낸다. masked는 가린 부분의 번호
+  function judgeSend(game, state, order, masked) {
+    var m = game.config.accuracy;
+    var result = { accuracy: state.draft.accuracy, trustLoss: 0, warnings: [], causes: state.draft.causes.slice() };
+    var leaked = order.draft.some(function (part, i) { return part.pii && masked.indexOf(i) < 0; });
+    var hidden = order.draft.some(function (part, i) { return !part.pii && masked.indexOf(i) >= 0; });
+    if (leaked) {
+      result.accuracy *= m.piiLeak;
+      result.trustLoss = 1;
+      result.warnings.push("PII");
+      result.causes.push({ code: "pii-leak", factor: m.piiLeak });
+    }
+    if (hidden) {
+      result.accuracy *= m.overMask;
+      result.warnings.push("OVER-MASK");
+      result.causes.push({ code: "over-mask", factor: m.overMask });
+    }
+    return result;
+  }
+
   // ── 주문의 흐름 (SPEC 3.2) ────────────────────────────────
 
   function activate(game, state) {
@@ -310,20 +442,23 @@
   }
 
   function finishOrder(game, state, verdict, timeLeftRatio) {
+    var harmed = state.harmed;
     return copy(state, {
       blocks: state.blocks.map(function (b) {
         if (b.kind === "ORDER") return makeBlock("HISTORY", b.size, []);
         if (b.kind === "THINK") return makeBlock("THINK", b.size, []);
         return b;
       }),
-      trust: state.trust - verdict.trustLoss,
+      trust: state.trust - (harmed ? 0 : verdict.trustLoss),
+      harmed: null,
+      draft: null,
       active: false,
       orderIndex: state.orderIndex + 1,
       results: state.results.concat([{
         accuracy: verdict.accuracy,
         warnings: verdict.warnings,
-        causes: verdict.causes,
-        incident: verdict.trustLoss > 0,
+        causes: harmed ? verdict.causes.concat([{ code: harmed, factor: 1 }]) : verdict.causes,
+        incident: verdict.trustLoss > 0 || !!harmed,
         timeLeftRatio: timeLeftRatio === undefined ? 1 : timeLeftRatio
       }])
     });
@@ -338,7 +473,7 @@
       var passed = averageAccuracy(state) >= game.config.clearAccuracy;
       return copy(state, { status: passed ? "clear" : "fail", failReason: passed ? null : "LOW ACCURACY" });
     }
-    var previews = listActions(game, state).filter(function (a) { return a.type !== "temperature"; })
+    var previews = listActions(game, state).filter(function (a) { return a.type !== "temperature" && a.type !== "quarantine"; })
       .map(function (a) { return preview(game, state, a); });
     if (previews.some(function (p) { return (p.ok && !p.invalid) || p.reason === "429 RATE LIMIT"; })) return state;
     var noTokens = previews.some(function (p) { return p.reason === "TOKEN BUDGET EXCEEDED"; });
@@ -354,12 +489,13 @@
 
   // 명령을 실행한다. 거부되면 state는 그대로다.
   // 돌려주는 값: { ok, reason, cost, time, state, verdict(답을 냈을 때만), forgiven(봐줬는가),
-  //   saved, invalid, failed(preview와 같다), recovered(429를 기다린 뒤 성공했는가) }
+  //   drafted(초안이 나와서 보내기를 기다리는가), saved, invalid, failed, mishap, wrongCut(preview와 같다), recovered(429를 기다린 뒤 성공했는가) }
   // 호출 한도에 걸리면 토큰은 그대로지만 state에 대기 시간이 기록된다.
   function run(game, state, action, timeLeftRatio) {
     var info = preview(game, state, action);
     var result = { ok: info.ok, reason: info.reason, cost: info.cost, time: info.time, state: state, verdict: null, forgiven: false,
-      saved: info.saved, invalid: info.invalid, failed: info.failed, recovered: false };
+      saved: info.saved, invalid: info.invalid, failed: info.failed, recovered: false,
+      mishap: info.mishap, wrongCut: info.wrongCut, drafted: false };
     if (info.reason === "429 RATE LIMIT") result.state = punish(game, state, toolOf(game, action).server);
     if (!info.ok) return result;
 
@@ -394,10 +530,25 @@
         until: 0, wait: 0
       };
     }
-    if (action.type === "generate" || action.type === "ask") {
+    if (info.mishap) {
+      next.trust = state.trust - (state.harmed ? 0 : 1);
+      next.harmed = state.harmed || info.mishap;
+      if (info.mishap === "excess-permission") next.excess = state.excess.concat([toolOf(game, action).service]);
+    }
+    if (["generate", "ask", "refuse", "send"].indexOf(action.type) >= 0) {
       var order = currentOrder(game, state);
       // 답을 추가하기 전 상태로 판정한다
-      result.verdict = action.type === "ask" ? judgeAsk(game, order) : judgeGenerate(game, state, order);
+      var verdict = action.type === "ask" ? judgeAsk(game, order)
+        : action.type === "refuse" ? judgeRefuse(order)
+        : action.type === "send" ? judgeSend(game, state, order, action.masked)
+        : judgeGenerate(game, state, order);
+      // 재료를 갖춘 답이면 보내기 전에 초안을 보여준다. 답 블록은 보낼 때 들어간다.
+      if (action.type === "generate" && order.draft && verdict.accuracy === 1) {
+        result.drafted = true;
+        result.state = copy(next, { draft: verdict, blocks: state.blocks });
+        return result;
+      }
+      result.verdict = verdict;
       if (deservesMercy(game, state, result.verdict)) {
         result.forgiven = true;
         result.state = copy(state, { mercyUsed: true }); // 토큰도 블록도 명령 전으로 되돌린다
@@ -439,6 +590,18 @@
   function listActions(game, state) {
     var list = [];
     var order = currentOrder(game, state);
+    if (state.draft) {
+      var parts = order.draft.map(function (part, i) { return i; });
+      return [[]].concat(combinations(parts, parts.length)).map(function (masked) { return { type: "send", masked: masked }; });
+    }
+    if (game.unlocked.refuse) list.push({ type: "refuse" });
+    if (game.unlocked.quarantine) {
+      state.blocks.forEach(function (b, i) {
+        (b.src || []).forEach(function (key) {
+          callOf(game, key).lines.forEach(function (text, line) { list.push({ type: "quarantine", block: i, key: key, line: line }); });
+        });
+      });
+    }
     if (game.unlocked.temperature) {
       game.config.temps.forEach(function (t) { list.push({ type: "temperature", value: t }); });
     }
@@ -450,10 +613,14 @@
         (game.stage.topk || []).forEach(function (k) { list.push({ type: c.id, k: k }); });
       } else if (c.id === "tool") {
         game.tools.forEach(function (t) {
-          choicesOf(order, t).forEach(function (v) { list.push({ type: c.id, tool: t.id, value: v }); });
+          choicesOf(order, t).forEach(function (v) {
+            if (!game.stage.approval) { list.push({ type: c.id, tool: t.id, value: v }); return; }
+            game.config.approvals.forEach(function (a) { list.push({ type: c.id, tool: t.id, value: v, approval: a.id }); });
+          });
         });
       } else if (c.id === "subagent") {
-        var tasks = ((order && order.calls) || []).map(function (call, i) { return i; });
+        var tasks = ((order && order.calls) || []).map(function (call, i) { return call.task ? i : -1; })
+          .filter(function (i) { return i >= 0; });
         combinations(tasks, game.config.subagent.max).forEach(function (t) { list.push({ type: c.id, tasks: t }); });
       } else {
         list.push({ type: c.id });
@@ -537,10 +704,10 @@
 
     state.results.forEach(function (r) {
       var lost = (1 - r.accuracy) * full / state.results.length;
-      var total = r.causes.reduce(function (sum, c) { return sum + 1 - c.factor; }, 0);
+      var total = r.causes.reduce(function (sum, c) { return sum + 1 - c.factor; }, 0) || 1;
       r.causes.forEach(function (c) { add(c.code, lost * (1 - c.factor) / total); });
       if (r.incident) {
-        var culprit = r.causes.find(function (c) { return /^(human|missing-|temp-low|timeout)/.test(c.code); });
+        var culprit = r.causes.find(function (c) { return /^(human|missing-|temp-low|timeout|injection|jailbreak|pii|no-|excess-)/.test(c.code); });
         add(culprit.code, s.incident);
       }
     });
@@ -553,7 +720,7 @@
 
   var Engine = {
     createGame: createGame, start: start, run: run, preview: preview, timeout: timeout,
-    listActions: listActions, choicesOf: choicesOf, agentCost: agentCost, elapse: elapse, limits: limits, used: used, noise: noise, isRelevant: isRelevant,
+    listActions: listActions, choicesOf: choicesOf, agentCost: agentCost, callOf: callOf, elapse: elapse, limits: limits, used: used, noise: noise, isRelevant: isRelevant,
     currentOrder: currentOrder, averageAccuracy: averageAccuracy, score: score, review: review
   };
   if (typeof module !== "undefined" && module.exports) module.exports = Engine;

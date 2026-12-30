@@ -47,15 +47,15 @@
 
   <main class="loadout" id="loadout" hidden>
     <p class="loadout-stage" id="loadout-stage"></p>
-    <h1>MCP</h1>
+    <h1 id="loadout-title"></h1>
     <p id="loadout-intro"></p>
     <div class="loadout-body">
       <section class="panel" aria-label="Prompt">
         <h2>PROMPT</h2>
         <ol id="loadout-orders"></ol>
       </section>
-      <section class="panel" aria-label="MCP">
-        <h2>SERVER</h2>
+      <section class="panel" aria-labelledby="loadout-title">
+        <h2 id="loadout-heading"></h2>
         <p id="loadout-rule"></p>
         <div class="servers" id="loadout-servers"></div>
       </section>
@@ -92,6 +92,7 @@
           <div class="track"><div class="fill" id="clock-fill"></div></div>
         </div>
       </div>
+      <button type="button" class="refuse" id="refuse" hidden><span data-label="refuse">거절</span><kbd> F</kbd></button>
       <h2>NEXT</h2>
       <p class="card next" id="order-next"></p>
       <h2>OUTPUT <b class="output-tag" id="output-tag"></b></h2>

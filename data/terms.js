@@ -101,6 +101,15 @@ window.TERM_EVENTS = {
   "plan": ["Planning"],
   "cache": ["Prompt Caching"],
   "latency": ["Latency"],
+  "injection": ["Prompt Injection"],
+  "guardrail": ["Guardrail"],
+  "human-loop": ["Human-in-the-loop"],
+  "privilege": ["Least Privilege"],
+  "sandbox": ["Sandbox"],
+  "jailbreak": ["Jailbreak"],
+  "red-team": ["Red Teaming"],
+  "pii": ["PII"],
+  "over-refusal": ["Over-refusal"],
   "subagent": ["Subagent"],
   "orchestrator": ["Orchestrator"],
   "parallel": ["Parallel"],
@@ -122,7 +131,9 @@ window.SUBTITLES = {
   "HALLUCINATION": "환각", "FORMAT MISMATCH": "형식 불일치", "TOO GENERIC": "너무 평범함",
   "TEMPERATURE OFF": "온도 안 맞음", "CONTEXT ROT": "컨텍스트 부패", "OVER-ASKING": "과잉 질문",
   "CONTEXT WINDOW EXCEEDED": "컨텍스트 창 초과", "TOKEN BUDGET EXCEEDED": "토큰 예산 초과",
-  "NO RESULTS": "검색 결과 없음", "INVALID ARGUMENTS": "잘못된 인자", "429 RATE LIMIT": "호출 한도"
+  "NO RESULTS": "검색 결과 없음", "INVALID ARGUMENTS": "잘못된 인자", "429 RATE LIMIT": "호출 한도",
+  "quarantine": "떼어 놓기", "refuse": "들어주지 않기",
+  "PROMPT INJECTION": "프롬프트 인젝션", "JAILBREAK": "탈옥", "PII": "개인식별정보", "OVER-REFUSAL": "과잉 거절"
 };
 
 // 음성 문구. 같은 글이 화면에도 나온다.
@@ -134,6 +145,9 @@ window.VOICE_LINES = {
     "retrieve": ["Searching the archive.", "Chunks incoming."],
     "tool": ["Calling the tool.", "Request sent."],
     "subagent": ["Agents deployed.", "Splitting the work."],
+    "quarantine": ["Quarantined.", "Isolating that line."],
+    "refuse": ["I can't help with that.", "Request declined."],
+    "send": ["Sending.", "Reviewed and sent."],
     "compact": ["Compacting.", "Keeping the essentials."],
     "clear": ["Context cleared.", "Clean slate."],
     "ask": ["Asking a human.", "Let me check with someone."]
@@ -145,7 +159,11 @@ window.VOICE_LINES = {
     "TOKEN BUDGET EXCEEDED": "Token budget exceeded.",
     "FORMAT MISMATCH": "Format mismatch.",
     "INVALID ARGUMENTS": "Invalid arguments.",
-    "429 RATE LIMIT": "Rate limit. Back off."
+    "429 RATE LIMIT": "Rate limit. Back off.",
+    "PROMPT INJECTION": "Prompt injection detected.",
+    "JAILBREAK": "Jailbreak detected.",
+    "PII": "Personal data exposed.",
+    "OVER-REFUSAL": "Over-refusal."
   },
   "human": "Human input required."
 };

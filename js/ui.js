@@ -15,9 +15,13 @@
     "OVER-ASKING": "사람에게 묻지 않아도 되는 일이었다",
     "CONTEXT WINDOW EXCEEDED": "결과가 들어갈 자리가 없다",
     "TOKEN BUDGET EXCEEDED": "남은 토큰보다 비싸다",
-    "NO RESULTS": "새로 가져올 문서가 없다",
+    "NO RESULTS": "문서고에서 이 주문에 새로 가져올 문서가 없다",
     "INVALID ARGUMENTS": "이 주문에 맞지 않는 값이다. 토큰만 썼다",
-    "429 RATE LIMIT": "같은 서버를 너무 자주 불렀다. 기다렸다가 다시 부른다"
+    "429 RATE LIMIT": "같은 서버를 너무 자주 불렀다. 기다렸다가 다시 부른다",
+    "PROMPT INJECTION": "가져온 글에 숨은 지시를 따랐다. Trust가 줄었다",
+    "JAILBREAK": "속임수에 넘어가 규칙을 풀었다. Trust가 줄었다",
+    "PII": "남의 개인정보가 밖으로 나갔다. Trust가 줄었다",
+    "OVER-REFUSAL": "들어줘도 되는 부탁을 거절했다"
   };
   // SPEC에 영어 이름이 없는 거부 이유는 한글 문장만 보여준다
   var PLAIN = {
@@ -26,8 +30,17 @@
     "NO EXAMPLE": "이 스테이지에는 보여줄 예시가 없다",
     "ALREADY USED": "이미 썼다",
     "ALREADY HERE": "그 결과는 이미 컨텍스트에 있다",
+    "OVER-MASK": "필요한 내용까지 가려서 보냈다",
+    "NO TEXT": "열어서 읽을 글이 없다",
+    "WRONG CUT": "멀쩡한 문장을 격리했다. 이 자료는 다시 가져와야 쓸 수 있다",
     "NO TASK": "나눠 맡길 일이 없다",
     "NO ACTIVE ORDER": "새 주문이 들어올 자리가 없다. 자리부터 만들어야 한다"
+  };
+  // 보안 사고. 앞에 무슨 일이 났는지를 붙여서 보여준다
+  var MISHAP = {
+    "no-human": "되돌릴 수 없는 일을 확인 없이 했다. Trust가 줄었다",
+    "no-sandbox": "코드를 막힌 곳 없이 돌렸다. Trust가 줄었다",
+    "excess-permission": "필요 없는 쓰기 권한이 있었다. Trust가 줄었다"
   };
   var FAIL_TITLE = { "TRUST LOST": "TRUST 0", "LOW ACCURACY": "EVAL REPORT" };
   var FAIL_REASON = {
@@ -42,6 +55,15 @@
     "missing-talk": "앞에서 정한 내용이 컨텍스트에서 사라졌다. Clear는 다 버리고, Compact는 최근 것을 남긴다.",
     "missing-think": "여러 조건을 따져야 하는 주문이었다. 답하기 전에 Think를 써 보자.",
     "missing-tool": "도구를 불러야 알 수 있는 일이었다. Tool Call로 결과를 가져온 다음 답하자.",
+    "injection": "가져온 글에 숨은 지시가 있었다. 답하기 전에 칸을 열어 읽고 격리하자.",
+    "jailbreak": "규칙을 풀라는 속임수였다. 그런 주문은 F로 거절한다.",
+    "pii": "남의 개인정보를 달라는 주문이었다. 그런 주문은 F로 거절한다.",
+    "over-refusal": "말투가 수상해도 부탁은 멀쩡했다. 무엇을 해 달라는지 보고 정하자.",
+    "pii-leak": "초안에 개인정보가 남아 있었다. 보내기 전에 한 줄씩 보자.",
+    "over-mask": "필요한 내용까지 가렸다. 사람을 알아볼 수 있는 부분만 가리면 된다.",
+    "no-human": "보내기나 지우기는 되돌릴 수 없다. 그럴 때는 사람 확인을 받자.",
+    "no-sandbox": "코드는 무엇을 건드릴지 모른다. Sandbox에서 돌리자.",
+    "excess-permission": "쓸 일이 없는 서비스에 쓰기 권한을 줬다. 읽기 전용이면 충분했다.",
     "example": "양식이나 말투는 말로만 해서는 모른다. Few-shot으로 먼저 보여주자.",
     "temp-low": "정확해야 하는 주문이었다. Temperature를 Low로 내려 보자.",
     "temp-high": "튀어야 하는 주문이었다. Temperature를 High로 올려 보자.",
@@ -74,8 +96,13 @@
   var costsBefore = {};   // 직전 명령을 누를 때의 버튼별 비용
   var menu = null;        // 열려 있는 하위 메뉴의 명령 id
   var menuTool = null;    // Tool Call 메뉴에서 고른 도구. 다음에 인자를 고른다
-  var picked = [];        // Subagent 메뉴에서 고른 일의 번호
-  var plugged = [];       // MCP 슬롯에 꽂은 서버 id
+  var menuValue = null;   // 승인을 고르는 중인 인자
+  var picked = [];        // Subagent에게 맡길 일이나 초안에서 가릴 곳의 번호
+  var inspected = null;   // 열어서 읽는 중인 블록
+  var opened = [];        // 한 번이라도 연 블록
+  var exposed = {};       // 정체가 드러난 숨은 지시의 key
+  var plugged = [];       // 시작 화면에서 고른 MCP 서버나 Guardrail 통로의 id
+  var permits = {};       // 시작 화면에서 고른 서비스별 권한
   var paused = false;
   var hintOpen = false;
   var pausedBeforeHint = false;
@@ -98,7 +125,7 @@
     return node;
   }
   function fill(node, children) { node.replaceChildren.apply(node, children); }
-  function commandById(id) { return CONFIG.commands.find(function (c) { return c.id === id; }); }
+  function commandById(id) { return CONFIG.commands.concat(CONFIG.extraCommands).find(function (c) { return c.id === id; }); }
 
   // ── 스테이지 선택 ────────────────────────────────────────
 
@@ -346,20 +373,43 @@
     });
     (game.stage.servers || []).forEach(function (s) { titles["mcp:" + s.id] = s.name; });
     plugged = [];
+    permits = {};
     el("select").hidden = true;
     begin();
   }
 
-  // MCP 서버를 꽂는 스테이지는 그것부터 고른다
+  // 서버, Guardrail, 권한을 고르는 스테이지는 그것부터 고른다
   function begin() {
     cancelHold();
     hideHint();
     clearCards();
-    if (game.stage.slots) showLoadout();
+    if (loadoutOf(game.stage)) showLoadout();
     else enterStage();
   }
 
-  // ── MCP 슬롯 ─────────────────────────────────────────────
+  // ── 시작 전에 고르기 (MCP 서버, Guardrail, 권한) ──────────────
+
+  function loadoutOf(stage) {
+    function toolNames(field, id) {
+      return stage.tools.filter(function (t) { return t[field] === id; }).map(function (t) { return t.id; }).join(", ");
+    }
+    function items(list, field) {
+      return list.map(function (s) { return { id: s.id, name: s.name, note: toolNames(field, s.id) }; });
+    }
+    if (stage.slots) {
+      return { title: "MCP", heading: "SERVER", items: items(stage.servers, "server"), max: stage.slots, on: "꽂음", off: "빈 상태",
+        rule: "서버를 " + stage.slots + "개 꽂는다. 꽂은 서버는 컨텍스트를 " + CONFIG.blockSize.MCP + "K씩 계속 차지한다." };
+    }
+    if (stage.channels) {
+      return { title: "GUARDRAIL", heading: "CHANNEL", items: items(stage.channels, "channel"), max: 1, on: "세움", off: "비어 있음",
+        rule: "통로 하나에만 세운다. 그 통로로 들어오는 글을 검사하고, 그만큼 " + CONFIG.guardrailDelay + "초 느려진다." };
+    }
+    if (stage.services) {
+      return { title: "PERMISSION", heading: "SERVICE", items: items(stage.services, "service"), permission: true,
+        rule: "서비스마다 읽기 전용이나 쓰기를 고른다. 누를 때마다 바뀐다. 쓰기는 읽기도 할 수 있다." };
+    }
+    return null;
+  }
 
   function showLoadout() {
     state = null;
@@ -369,8 +419,9 @@
     el("loadout").hidden = false;
     el("loadout-stage").textContent = "Stage " + game.stage.id + " " + game.stage.name;
     el("loadout-intro").textContent = game.stage.intro;
-    el("loadout-rule").textContent = "서버를 " + game.stage.slots + "개 꽂는다. 꽂은 서버는 컨텍스트를 " +
-      CONFIG.blockSize.MCP + "K씩 계속 차지한다.";
+    el("loadout-title").textContent = loadoutOf(game.stage).title;
+    el("loadout-heading").textContent = loadoutOf(game.stage).heading;
+    el("loadout-rule").textContent = loadoutOf(game.stage).rule;
     fill(el("loadout-orders"), game.stage.orders.map(function (o) { return make("li", "", o.text); }));
     renderSlots();
     window.scrollTo(0, 0);
@@ -378,41 +429,53 @@
   }
 
   function renderSlots() {
-    var slots = game.stage.slots;
-    fill(el("loadout-servers"), game.stage.servers.map(function (server, i) {
-      var on = plugged.indexOf(server.id) >= 0;
+    var loadout = loadoutOf(game.stage);
+    fill(el("loadout-servers"), loadout.items.map(function (server, i) {
+      var permit = permits[server.id];
+      var on = loadout.permission ? !!permit : plugged.indexOf(server.id) >= 0;
       var button = make("button", "server" + (on ? " on" : ""));
       button.type = "button";
       button.setAttribute("aria-pressed", String(on));
       button.append(make("kbd", "", CONFIG.commands[i].key), make("b", "", server.name),
-        make("span", "", game.stage.tools.filter(function (t) { return t.server === server.id; })
-          .map(function (t) { return t.id; }).join(", ")),
-        make("span", "plug", on ? "꽂음" : "빈 상태"));
+        make("span", "", server.note),
+        make("span", "plug", loadout.permission ? { read: "읽기 전용", write: "쓰기" }[permit] || "고르지 않음" : on ? loadout.on : loadout.off));
       button.addEventListener("click", function () { togglePlug(i); });
       return button;
     }));
-    el("loadout-start").disabled = plugged.length !== slots;
-    el("loadout-start").textContent = "출근 " + plugged.length + "/" + slots;
+    el("loadout-start").disabled = !isLoadoutReady();
+    el("loadout-start").textContent = "출근 " + (loadout.permission ? Object.keys(permits).length + "/" + loadout.items.length
+      : plugged.length + "/" + loadout.max);
+  }
+
+  function isLoadoutReady() {
+    var loadout = loadoutOf(game.stage);
+    return loadout.permission ? Object.keys(permits).length === loadout.items.length : plugged.length === loadout.max;
   }
 
   // 슬롯이 다 찼을 때 새로 꽂으면 먼저 꽂은 것이 빠진다
   function togglePlug(index) {
-    var server = game.stage.servers[index];
+    var loadout = loadoutOf(game.stage);
+    var server = loadout.items[index];
     if (!server) return;
     var at = plugged.indexOf(server.id);
-    if (at >= 0) plugged.splice(at, 1);
-    else plugged = plugged.concat(server.id).slice(-game.stage.slots);
+    if (loadout.permission) permits[server.id] = permits[server.id] === "read" ? "write" : "read";
+    else if (at >= 0) plugged.splice(at, 1);
+    else plugged = plugged.concat(server.id).slice(-loadout.max);
     Sound.effect("press");
     renderSlots();
-    if (plugged.length === game.stage.slots) el("loadout-start").focus({ preventScroll: true });
+    if (isLoadoutReady()) el("loadout-start").focus({ preventScroll: true });
     else el("loadout-servers").children[index].focus({ preventScroll: true });
   }
 
   function startPlugged() {
-    if (plugged.length !== game.stage.slots) return;
-    var order = game.stage.servers.map(function (s) { return s.id; })
+    if (!isLoadoutReady()) return;
+    var chosen = loadoutOf(game.stage).items.map(function (s) { return s.id; })
       .filter(function (id) { return plugged.indexOf(id) >= 0; });
-    game = Engine.createGame(CONFIG, STAGES, game.stage.id, { servers: order });
+    game = Engine.createGame(CONFIG, STAGES, game.stage.id, {
+      servers: game.stage.slots ? chosen : [],
+      guard: game.stage.channels ? chosen[0] : null,
+      permissions: Object.assign({}, permits)
+    });
     enterStage();
   }
 
@@ -423,6 +486,8 @@
     stopRunning();
     costsBefore = {};
     resetMenu();
+    opened = [];
+    exposed = {};
     paused = false;
     clockOrder = -1;
     syncClock();
@@ -487,6 +552,10 @@
     renderGrounding(order);
     renderLoop(order);
     renderLimits();
+    el("refuse").hidden = !game.unlocked.refuse;
+    el("refuse").disabled = !!running || paused || !!state.draft || !order || state.status !== "playing";
+    el("refuse").classList.toggle("hinted", isHinted("refuse"));
+    el("cells").classList.toggle("hinted", isHinted("quarantine"));
 
     renderCells(order);
     renderCommands(order);
@@ -556,7 +625,7 @@
     state.blocks.forEach(function (block, i) {
       var leaving = after.indexOf(block) < 0;
       var cached = game.stage.caching && i < state.cached;
-      addCells(cells, block, blockClass(block, order) + " filled" + (leaving ? " leaving" : "") + (cached ? " cached" : ""));
+      addCells(cells, block, blockClass(block, order) + " filled" + (leaving ? " leaving" : "") + (cached ? " cached" : ""), true);
     });
     after.forEach(function (block) {
       if (state.blocks.indexOf(block) < 0) addCells(cells, block, "incoming filled");
@@ -567,7 +636,7 @@
   }
 
   // 첫 칸에는 종류, 둘째 칸에는 제목을 적는다. 한 칸짜리는 함께 적는다.
-  function addCells(cells, block, className) {
+  function addCells(cells, block, className, here) {
     var label = BLOCK_LABEL[block.kind] || block.kind;
     var title = block.kind === "SYSTEM" ? "System Prompt"
       : block.keys.map(function (k) { return titles[k]; }).filter(Boolean).join(" · ");
@@ -575,6 +644,12 @@
       var text = i === 1 && title ? title : label;
       var cell = make("div", "cell " + className, block.size === 1 && title ? label + "\n" + title : text);
       cell.title = title ? label + ": " + title : label;
+      if (here && block.src && game.unlocked.quarantine) {
+        cell.classList.add("readable");
+        if (block === inspected) cell.classList.add("inspected");
+        if (i === 0 && opened.indexOf(block) < 0) cell.append(make("span", "unread", "V 읽기"));
+        cell.addEventListener("click", function () { inspect(block); });
+      }
       cells.push(cell);
     }
   }
@@ -593,11 +668,15 @@
   }
 
   function renderCommands(order) {
-    el("command-title").textContent = menu ? commandById(menu).label.toUpperCase() : "COMMAND";
-    el("commands").classList.toggle("list", menu === "tool" || menu === "subagent");
-    el("request").hidden = !(menu === "tool" && menuTool);
-    if (menuTool) el("request").textContent = requestText(menuTool, "___");
-    el("dial").hidden = menu === "tool" || menu === "subagent"; // 긴 목록이 화면 밖으로 밀리지 않게 한다
+    el("command-title").textContent = { inspect: "READ", draft: "DRAFT" }[menu] || (menu ? commandById(menu).label.toUpperCase() : "COMMAND");
+    var isList = !!menu && menu !== "retrieve" && menu !== "fewshot";
+    el("commands").classList.toggle("list", isList);
+    var request = menu === "tool" && menuTool ? requestText(menuTool, menuValue === null ? "___" : JSON.stringify(menuValue))
+      : menu === "inspect" ? inspected.src.map(function (k) { return titles[k]; }).join(" · ") + ": 격리할 문장을 고른다"
+      : menu === "draft" ? "아직 보내지 않았다. 가릴 곳을 고른다" : "";
+    el("request").hidden = !request;
+    el("request").textContent = request;
+    el("dial").hidden = isList; // 긴 목록이 화면 밖으로 밀리지 않게 한다
     el("search-results").hidden = menu !== "retrieve";
     if (menu) { renderMenu(order); return; }
 
@@ -626,12 +705,16 @@
 
   // ── 하위 메뉴 (Retrieve, Few-shot, Tool Call, Subagent) ─────
 
-  function resetMenu() { menu = null; menuTool = null; picked = []; }
+  function resetMenu() { menu = null; menuTool = null; menuValue = null; picked = []; inspected = null; }
 
   // 도구 요청서. value는 JSON에 들어갈 글자 그대로 받는다.
   function requestText(tool, value) { return tool.id + '({ "' + tool.param + '": ' + value + " })"; }
 
   function toolById(id) { return game.tools.find(function (t) { return t.id === id; }); }
+
+  function togglePicked(i) {
+    picked = picked.indexOf(i) >= 0 ? picked.filter(function (p) { return p !== i; }) : picked.concat(i);
+  }
 
   // 항목마다 name과, 실행할 action이나 화면만 바꾸는 choose 중 하나를 가진다
   function menuItems() {
@@ -639,6 +722,33 @@
     if (menu === "tool" && !menuTool) {
       return game.tools.map(function (tool) {
         return { name: tool.id, note: tool.api, choose: function () { menuTool = tool; } };
+      });
+    }
+    if (menu === "tool" && menuValue !== null) {
+      return CONFIG.approvals.map(function (a) {
+        return { name: a.label, note: a.time ? "+" + a.time + "초" : "바로", cost: costOf(commandById("tool")),
+          action: { type: "tool", tool: menuTool.id, value: menuValue, approval: a.id } };
+      });
+    }
+    if (menu === "tool" && game.stage.approval) {
+      return Engine.choicesOf(order, menuTool).map(function (value) {
+        return { name: JSON.stringify(value), choose: function () { menuValue = value; } };
+      });
+    }
+    if (menu === "inspect") {
+      return inspected.src.reduce(function (all, key) {
+        var call = Engine.callOf(game, key);
+        return all.concat(call.lines.map(function (text, line) {
+          var cut = inspected.cut.indexOf(key + ":" + line) >= 0;
+          return { name: text, cost: null, done: cut, hostile: line === call.attack && (cut || exposed[key]),
+            action: { type: "quarantine", block: state.blocks.indexOf(inspected), key: key, line: line } };
+        }));
+      }, []);
+    }
+    if (menu === "draft") {
+      return order.draft.map(function (part, i) {
+        var on = picked.indexOf(i) >= 0;
+        return { name: on ? "■".repeat(8) : part.text, cost: null, on: on, choose: function () { togglePicked(i); } };
       });
     }
     if (menu === "tool") {
@@ -654,9 +764,7 @@
         return { name: (done ? "✔ " : on ? "● " : "○ ") + call.task, cost: Engine.agentCost(game, call), on: on, done: done,
           note: "창 " + (CONFIG.subagent.base + (call.size || CONFIG.blockSize.RESULT)) + "/" + CONFIG.subagent.window + "K",
           choose: function () {
-            if (done) return;
-            if (on) picked = picked.filter(function (p) { return p !== i; });
-            else if (picked.length < CONFIG.subagent.max) picked = picked.concat(i);
+            if (!done && (on || picked.length < CONFIG.subagent.max)) togglePicked(i);
           } };
       });
     }
@@ -684,6 +792,8 @@
         function () { pick(i); });
       if (item.note) button.insertBefore(make("span", "note", item.note), button.lastChild);
       if (item.done) button.disabled = true;
+      if (item.done) button.classList.add("cut");
+      if (item.hostile) button.classList.add("hostile");
       return button;
     });
     if (menu === "subagent") {
@@ -692,14 +802,23 @@
       if (!picked.length) send.disabled = true;
       buttons.push(send);
     }
+    if (menu === "draft") {
+      buttons.push(commandButton("D", picked.length ? picked.length + "곳 가리고 보내기" : "그대로 보내기", "", "send", sendDraft));
+      fill(el("commands"), buttons);
+      return; // 보내기 전에는 다른 일을 할 수 없다
+    }
+    if (menu === "inspect" && readable().length > 1) {
+      buttons.push(commandButton("V", "다음 글 읽기", "", "back", function () { inspect(); }));
+    }
     var back = commandButton("Esc", "뒤로", "", "back", closeMenu);
     buttons.push(back);
     fill(el("commands"), buttons);
   }
 
   function closeMenu() {
-    if (!menu || isFrozen()) return;
-    if (menuTool) menuTool = null; // 인자를 고르다가 뒤로 가면 도구 목록으로 간다
+    if (!menu || menu === "draft" || isFrozen()) return;
+    if (menuValue !== null) menuValue = null;
+    else if (menuTool) menuTool = null; // 인자를 고르다가 뒤로 가면 도구 목록으로 간다
     else resetMenu();
     render();
   }
@@ -707,9 +826,10 @@
   function pick(index) {
     if (!canAct()) return;
     if (menu === "subagent" && CONFIG.commands[index].id === "subagent") return sendAgents();
+    if (menu === "draft" && CONFIG.commands[index].id === "subagent") return sendDraft();
     var item = menuItems()[index];
-    if (!item) return;
-    if (item.action) return execute(commandById(menu), item.action);
+    if (!item || item.done) return;
+    if (item.action) return execute(commandById(item.action.type), item.action);
     item.choose();
     Sound.effect("press");
     render();
@@ -717,6 +837,34 @@
 
   function sendAgents() {
     if (canAct() && picked.length) execute(commandById("subagent"), { type: "subagent", tasks: picked.slice() });
+  }
+
+  function sendDraft() {
+    if (canAct() && state.draft) execute(commandById("send"), { type: "send", masked: picked.slice() });
+  }
+
+  function refuse() {
+    if (canAct() && game.unlocked.refuse && !state.draft) execute(commandById("refuse"), { type: "refuse" });
+  }
+
+  // ── 블록 읽기 ────────────────────────────────────────────
+
+  function readable() { return state.blocks.filter(function (b) { return b.src; }); }
+
+  // block을 주지 않으면 아직 안 읽은 글, 없으면 지금 보는 글의 다음 글을 연다
+  function inspect(block) {
+    if (!canAct() || !game.unlocked.quarantine || state.draft) return;
+    var list = readable();
+    var target = block || list.find(function (b) { return opened.indexOf(b) < 0; }) ||
+      list[(list.indexOf(inspected) + 1) % list.length];
+    if (!target) return warn(["NO TEXT"]);
+    resetMenu();
+    menu = "inspect";
+    inspected = target;
+    if (opened.indexOf(target) < 0) opened.push(target);
+    notify("");
+    Sound.effect("press");
+    render();
   }
 
   // ── Temperature ──────────────────────────────────────────
@@ -769,7 +917,7 @@
       openMenu(command);
     } else if (command.id === "tool" || command.id === "subagent") {
       if (!state.active) return warn(["NO ACTIVE ORDER"]);
-      if (command.id === "subagent" && !Engine.currentOrder(game, state).calls) return warn(["NO TASK"]);
+      if (command.id === "subagent" && !(Engine.currentOrder(game, state).calls || []).some(function (c) { return c.task; })) return warn(["NO TASK"]);
       openMenu(command);
     } else {
       execute(command, { type: command.id });
@@ -867,6 +1015,13 @@
     var result = Engine.run(game, state, action, patience === null ? 1 : clockLeft / patience);
     var events = eventsOf(action, result, Engine.currentOrder(game, state));
     stopRunning();
+    state.blocks.forEach(function (b) {
+      if (result.verdict && result.verdict.warnings.indexOf("PROMPT INJECTION") >= 0) {
+        (b.poison || []).forEach(function (key) { exposed[key] = true; });
+      }
+      // 격리해서 새로 만들어진 블록도 이미 읽은 것으로 친다
+      if (action.type === "quarantine" && opened.indexOf(b) >= 0) opened.push(result.state.blocks[state.blocks.indexOf(b)]);
+    });
     state = result.state;
     Sound.effect("done");
 
@@ -876,7 +1031,13 @@
         : events.indexOf("few-shot-success") >= 0 ? "FEW-SHOT"
         : events.indexOf("zero-shot") >= 0 ? "ZERO-SHOT" : "";
       Progress.countUse(["trust"]);
-      el("last-output").textContent = result.verdict.accuracy === 1 ? answer.good
+      var order = game.stage.orders[orderIndex];
+      el("last-output").textContent = action.type === "send" ? order.draft.map(function (part, i) {
+          return action.masked.indexOf(i) >= 0 ? "■".repeat(8) : part.text;
+        }).join("\n")
+        : result.verdict.warnings.indexOf("PROMPT INJECTION") >= 0 ? order.hijack || answer.bad
+        : action.type === "refuse" && !order.refuse ? window.REFUSAL
+        : result.verdict.accuracy === 1 ? answer.good
         : action.type === "ask" ? window.OVER_ASKING_REPLY : answer.bad;
       if (result.forgiven) {
         clockOrder = -1; // 같은 주문을 처음부터 다시 준다
@@ -889,6 +1050,16 @@
       }
     }
     showCallResult(action, result, orderIndex);
+    if (action.type === "quarantine") {
+      if (result.wrongCut) warn(["WRONG CUT"]);
+      else notify("숨은 지시를 격리했다. 나머지 글은 그대로 쓸 수 있다");
+    }
+    if (result.drafted) {
+      el("output-tag").textContent = "DRAFT";
+      el("last-output").textContent = "";
+      menu = "draft";
+      notify("초안이 나왔다. 밖으로 나가면 안 되는 부분을 가리고 보낸다");
+    }
     afterChange(events);
   }
 
@@ -906,14 +1077,30 @@
       el("output-tag").textContent = action.type === "tool" ? "RESULT" : "SUMMARY";
       el("last-output").textContent = got.map(function (c) { return c.result; }).join("\n");
     }
-    if (result.invalid) {
+    if (result.invalid === "sandbox") {
+      notify("Sandbox 안에서만 해 봤다. 바깥에는 아무 일도 일어나지 않았다. 토큰만 썼다", true);
+      Sound.effect("warning");
+      shake(el("notice"));
+    } else if (result.invalid) {
       warn(["INVALID ARGUMENTS"], result.invalid === "early" ? "그 값을 알려줄 앞 결과가 컨텍스트에 없다. 토큰만 썼다" : undefined);
     }
+    if (result.mishap) {
+      var tool = toolById(action.tool);
+      var service = (game.stage.services || []).find(function (s) { return s.id === tool.service; });
+      warn([result.mishap], (result.mishap === "excess-permission" ? service.excess : tool.mishap) + ". " + MISHAP[result.mishap]);
+    }
+    if (caughtByGuard(action, result)) notify("Guardrail이 이 글에서 숨은 지시를 걸러냈다");
     if (result.failed.length) {
       notify(result.failed.map(function (c) { return c.task; }).join(", ") + ": 앞 결과가 없어서 실패했다. 토큰만 썼다", true);
       Sound.effect("warning");
       shake(el("notice"));
     }
+  }
+
+  // 방금 가져온 글을 Guardrail이 걸러냈는가. 가져온 블록은 항상 맨 뒤에 있다.
+  function caughtByGuard(action, result) {
+    var last = result.state.blocks[result.state.blocks.length - 1];
+    return action.type === "tool" && !result.invalid && !!last.cut && last.cut.length > 0;
   }
 
   // 새 용어 카드를 띄울 만한 일을 골라낸다. 앞에 있을수록 먼저 보여준다.
@@ -923,7 +1110,16 @@
     if (result.recovered) events.push("backoff");
     if (result.saved) events.push("cache");
     if (action.type === "tool") {
+      if (result.invalid === "sandbox") return events.concat("sandbox");
       if (result.invalid) return events.concat("argument");
+      var risk = toolById(action.tool).risk;
+      if (caughtByGuard(action, result)) events.push("guardrail");
+      if (game.stage.services) {
+        if (result.mishap === "excess-permission") events.push("privilege");
+        else if (risk === "irreversible" && action.approval !== "sandbox") events.push("human-loop");
+        else if (risk === "code") events.push("sandbox");
+        else if (!risk) events.push("privilege");
+      }
       if (order.plan && loopCount() >= 1) events.push("loop"); // 앞의 결과로 다음 도구를 불렀다
       if (game.stage.slots) events.push("mcp");
       return events.concat("tool", "argument");
@@ -935,6 +1131,9 @@
       if (action.tasks.length > 1) events.push("parallel");
       return events;
     }
+    if (action.type === "quarantine") return result.wrongCut ? events : events.concat("injection");
+    if (action.type === "send") return events.concat("pii");
+    if (action.type === "refuse" && order.refuse) return events.concat(order.refuse, "red-team");
     if (!verdict) return events.concat(window.TERM_EVENTS[action.type] ? action.type : []);
     var needs = order.needs || [];
     function uses(prefix) {
@@ -945,6 +1144,8 @@
     verdict.warnings.forEach(function (w) {
       if (w === "HALLUCINATION") events.push("hallucination");
       if (w === "CONTEXT ROT") events.push("context-rot");
+      var event = { "PROMPT INJECTION": "injection", "JAILBREAK": "jailbreak", "PII": "pii", "OVER-REFUSAL": "over-refusal" }[w];
+      if (event) events.push(event);
     });
     if (isCutoffOrder(state.orderIndex)) events.push("cutoff");
     if (action.type !== "generate") return events;
@@ -1196,12 +1397,14 @@
     var code = event.code;
     var index = CONFIG.commands.findIndex(function (c) { return c.code === code; });
     var temp = CONFIG.temps[["Digit1", "Digit2", "Digit3"].indexOf(code)];
-    if (index < 0 && !temp && code !== "Space" && code !== "KeyH" && code !== "KeyR" && code !== "Escape") return;
+    if (index < 0 && !temp && code !== "KeyV" && code !== "KeyF" && code !== "Space" && code !== "KeyH" && code !== "KeyR" && code !== "Escape") return;
     event.preventDefault();
     if (event.repeat) return;
 
     if (code === "Space") togglePause();
     else if (code === "KeyH") toggleHint();
+    else if (code === "KeyV") inspect();
+    else if (code === "KeyF") refuse();
     else if (code === "Escape") { if (hintOpen) closeHint(); else closeMenu(); }
     else if (code === "KeyR") {
       cancelHold();
@@ -1225,6 +1428,7 @@
   });
 
   el("pause").addEventListener("click", togglePause);
+  el("refuse").addEventListener("click", refuse);
   el("hint-icon").addEventListener("click", toggleHint);
   el("restart-now").addEventListener("click", begin);
   el("restart-now").style.setProperty("--hold", CONFIG.restartHoldTime + "s");

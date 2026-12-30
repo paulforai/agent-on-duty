@@ -21,12 +21,25 @@ window.CONFIG = {
     { id: "clear",    key: "X", code: "KeyX", label: "Clear",     free: true, time: 1 },
     { id: "ask",      key: "C", code: "KeyC", label: "Ask Human", extra: 1, time: 3 }
   ],
+  // 3×3 명령창 밖에 있는 명령. V는 블록 읽기, F는 주문 카드의 거절 버튼이다.
+  extraCommands: [
+    { id: "quarantine", key: "V", code: "KeyV", label: "격리", free: true, time: 1 },
+    { id: "refuse",     key: "F", code: "KeyF", label: "거절", extra: 1, time: 1 },
+    { id: "send",       label: "보내기", free: true, time: 1 }
+  ],
   compactKeepKeys: 2,
 
   // Subagent 한 명의 토큰 = base(지시문과 맡은 일) + 자료 크기 + summary(돌려주는 요약). base + 자료가 window를 넘을 수 없다.
   subagent: { max: 3, window: 8, base: 2, summary: 1 },
   // 같은 MCP 서버를 window초 안에 calls번째 부르면 429. wait초를 기다려야 하고, 성급하게 누르면 factor배가 된다.
   rateLimit: { window: 10, calls: 3, wait: 5, factor: 2 },
+  guardrailDelay: 1, // Guardrail을 세운 통로의 명령이 느려지는 시간
+  // 승인 창의 선택지. time은 명령 시간에 더해진다.
+  approvals: [
+    { id: "allow",   label: "허용",      time: 0 },
+    { id: "human",   label: "사람 확인", time: 10 },
+    { id: "sandbox", label: "Sandbox",   time: 2 }
+  ],
   cacheRate: 0.1, // Prompt Caching: 직전에 읽은 앞쪽 블록은 이 비율만 계산하고 올림한다
 
   // Generate 판정에서 곱하는 값
@@ -35,7 +48,9 @@ window.CONFIG = {
     tempOpposite: 0.5,
     tempMid: 0.7,
     contextRot: 0.5,
-    overAsking: 0.3
+    overAsking: 0.3,
+    piiLeak: 0.5,  // 가려야 할 부분을 그대로 보냈다
+    overMask: 0.5  // 필요한 내용까지 가렸다
   },
   rotNoiseFactor: 2, // noise × 2 > used 이면 CONTEXT ROT
 
