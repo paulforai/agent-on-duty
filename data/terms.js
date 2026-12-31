@@ -116,6 +116,17 @@ window.TERM_EVENTS = {
   "retrieve": ["Retrieve", "Chunk", "Top-k", "Similarity", "Embedding"],
   "compact": ["Compaction"],
   "generate": ["Token", "Context Window", "Inference"],
+  "early-stop": ["Early Stopping"],
+  "loss": ["Loss"],
+  "overfit": ["Overfitting"],
+  "validation": ["Validation"],
+  "parameter": ["Parameter"],
+  "vram": ["VRAM"],
+  "quantization": ["Quantization"],
+  "local": ["Local LLM"],
+  "lora": ["LoRA"],
+  "finetune": ["Fine-tuning"],
+  "distill": ["Distillation"],
   "reranker": ["Reranker"],
   "memory": ["Memory"]
 };

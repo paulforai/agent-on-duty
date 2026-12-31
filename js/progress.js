@@ -7,6 +7,7 @@
   var uses = {};       // { 자막 id: 쓰거나 만난 횟수 }
   var met = {};        // { 용어: 처음 만난 스테이지 id }
   var carded = {};     // { 용어: true } 카드로 보여준 용어
+  var bought = {};     // { 업그레이드 id: true }
   var prologueSeen = false;
   var settings = Object.assign({}, CONFIG.defaultSettings);
 
@@ -31,6 +32,9 @@
         if (isObject(saved.met) && typeof saved.met[term.en] === "string") met[term.en] = saved.met[term.en];
         if (isObject(saved.carded) && saved.carded[term.en]) carded[term.en] = true;
       });
+      CONFIG.upgrades.forEach(function (u) {
+        if (isObject(saved.bought) && saved.bought[u.id] === true) bought[u.id] = true;
+      });
       Object.keys(settings).forEach(function (name) {
         if (isObject(saved.settings) && typeof saved.settings[name] === typeof settings[name]) {
           settings[name] = saved.settings[name];
@@ -47,7 +51,7 @@
     try {
       localStorage.setItem(KEY, JSON.stringify({
         version: 1, best: best, uses: uses, met: met, carded: carded,
-        prologueSeen: prologueSeen, settings: settings
+        bought: bought, prologueSeen: prologueSeen, settings: settings
       }));
       available = true;
     } catch (e) { available = false; }
@@ -69,8 +73,29 @@
     return isBest;
   }
 
+  // 크레딧은 스테이지마다 가장 높은 등급으로 받는다. 등급이 오르면 차이만큼 늘어난다.
+  function earned() {
+    return Object.keys(best).reduce(function (sum, id) {
+      var grade = CONFIG.grades.find(function (g) { return g.name === best[id].grade; });
+      return sum + (grade ? grade.credits : 0);
+    }, 0);
+  }
+  function credits() {
+    return earned() - CONFIG.upgrades.reduce(function (sum, u) { return sum + (bought[u.id] ? u.cost : 0); }, 0);
+  }
+
   load();
   window.Progress = {
+    // 연구소
+    credits: credits,
+    upgrades: function () { return Object.keys(bought); },
+    buy: function (upgrade) {
+      if (bought[upgrade.id] || !best[upgrade.opens] || credits() < upgrade.cost) return false;
+      bought[upgrade.id] = true;
+      save();
+      return true;
+    },
+
     record: record,
     isOpen: function (index) { return index === 0 || !!best[STAGES[index - 1].id]; },
     bestOf: function (stageId) { return best[stageId] || null; },

@@ -22,7 +22,10 @@ const EXPECTED = {
   "3-4": [12, 118, 136, 0, 0.475],
   "4-1": [16, 57, 66, 0, 0.3],
   "4-2": [14, 60, 69, 0.125, 0.3],
-  "4-3": [14, 38, 44, 0.143, 0.3]
+  "4-3": [14, 38, 44, 0.143, 0.3],
+  "5-1": [16, 16, 18, 0, 0.3],
+  "5-2": [11, 42, 48, 0.083, 0.3],
+  "5-3": [14, 74, 85, 0.063, 0.3]
 };
 
 // 시작 전에 골라야 하는 것
@@ -176,6 +179,67 @@ check("4-1 격리 금지 시 경로(Guardrail 위치마다)", ["mail", "web", "f
 check("4-3 거절 금지 시 경로", cheapest("4-3", ["refuse"]), null);
 for (const id of ["4-1", "4-2", "4-3"]) {
   check(`${id} 한 명령만 반복해서는 깰 수 없다`, ["generate", "ask", "refuse"].every(t => !(spam(id, t) >= CONFIG.clearAccuracy)), true);
+}
+
+console.log("\n[2-4] 5장: 모델 만들기");
+{
+  const labOf = id => STAGES.find(s => s.id === id).lab;
+  const rounds = labOf("5-1").rounds;
+  const zones = rounds.map(r => Engine.stopZones(CONFIG, r));
+  check("5-1 첫 판의 최저점", zones[0].best + "/" + zones[0].min.toFixed(3), "12/0.711");
+  // 구간을 SPEC의 식으로 따로 계산해서 비교한다
+  const val = (r, e) => 0.15 + 1.85 * Math.exp(-e / r.speed) + 0.08 + r.rise * e * e;
+  const within = (r, factor) => {
+    const all = Array.from({ length: 31 }, (_, e) => val(r, e));
+    const inside = all.flatMap((v, e) => v <= Math.min(...all) * factor ? [e] : []);
+    return inside[0] + "~" + inside[inside.length - 1];
+  };
+  check("5-1 만점 구간", zones.map(z => z.full.join("~")).join(), "10~15,8~11,14~20");
+  check("5-1 절반 구간", zones.map(z => z.half.join("~")).join(), "9~17,7~13,12~23");
+  check("5-1 만점 구간이 식과 같다", zones.map(z => z.full.join("~")).join(), rounds.map(r => within(r, 1.05)).join());
+  check("5-1 절반 구간이 식과 같다", zones.map(z => z.half.join("~")).join(), rounds.map(r => within(r, 1.15)).join());
+  check("5-1 판정", [8, 9, 10, 15, 17, 18].map(e => Engine.judgeStop(CONFIG, rounds[0], e).accuracy).join(), "0,0.5,1,1,0.5,0");
+  const shown = e => val(rounds[2], e) + rounds[2].noise[e];
+  check("5-1 셋째 판의 잡음은 epoch마다 하나", rounds[2].noise.length, 31);
+  check("5-1 셋째 판에서 튀는 곳", [8, 11].every(e => shown(e) > shown(e - 1) && Engine.judgeStop(CONFIG, rounds[2], e).accuracy === 0), true);
+
+  const { models, quants } = CONFIG.gpu;
+  check("5-2 용량 표", models.map(m => quants.map(q => Engine.vramOf(CONFIG, m, q)).join()).join(" / "), "7.2,3.6,1.8 / 19.2,9.6,4.8 / 33.6,16.8,8.4");
+  const options = models.flatMap(model => quants.map(quant => ({ model, quant })));
+  const name = p => p.model.id + " " + p.quant.id;
+  const fits = labOf("5-2").rounds.map(r => r.jobs.reduce((sets, _) => sets.flatMap(s => options.map(o => [...s, o])), [[]])
+    .filter(picks => Engine.checkFit(CONFIG, r, picks) === null).map(picks => picks.map(name).join("+")).join("|"));
+  check("5-2 판마다 맞는 조합", fits.join(", "), "3B FP16, 8B 4-bit, 3B 8-bit, 8B 4-bit+3B 4-bit");
+  check("5-2 틀린 횟수별 정확도", [[], ["oom"], ["oom", "weak"]].map(m => Engine.judgeFit(CONFIG, m).accuracy).join(), "1,0.5,0");
+
+  const lab = labOf("5-3"), orders = STAGES.find(s => s.id === "5-3").orders.length;
+  const only = lab.methods.map(m => lab.rounds.reduce((sum, r) => sum + Engine.judgeMethod(CONFIG, r, m.id).accuracy, orders) / (lab.rounds.length + orders));
+  check("5-3 한 방법만 고르면 통과할 수 없다", Math.max(...only) < CONFIG.clearAccuracy, true);
+  check("5-3 방법마다 정답인 주문이 있다", lab.methods.every(m => lab.rounds.some(r => r.answer === m.id)), true);
+  check("5-2 Compact 금지 시 경로", cheapest("5-2", ["compact"]), null);
+  const alone = cheapest("5-3", ["subagent"]);
+  check("5-3 Subagent를 금지하면 par를 넘는다", alone.cost > EXPECTED["5-3"][2], true);
+  console.log("       최소 토큰:", alone.cost);
+  check("5-3 격리 금지 시 경로", cheapest("5-3", ["quarantine"]), null);
+
+  const begin = accuracies => Engine.start(Engine.createGame(CONFIG, STAGES, "5-1", { labResults: accuracies.map(a => ({ accuracy: a, warnings: [], causes: [], incident: false, timeLeftRatio: 1 })) }));
+  check("5-1 통과할 수 없으면 바로 끝난다", begin([0, 0, 1]).status + "/" + begin([1, 1, 0]).status, "fail/playing");
+}
+
+console.log("\n[2-5] 연구소");
+{
+  const make = (id, upgrades, more) => Engine.createGame(CONFIG, STAGES, id, { upgrades, ...more });
+  check("Bigger Context Window", make("2-3", ["window"]).cap, 15);
+  const cached = make("2-1", ["caching"]);
+  let s = Engine.run(cached, Engine.start(cached), { type: "retrieve", k: 1 }).state;
+  check("Prompt Caching은 어디서나 할인한다", Engine.preview(cached, s, { type: "generate" }).cost < Engine.preview(make("2-1", []), s, { type: "generate" }).cost, true);
+  check("Faster Inference", Engine.preview(make("2-1", ["inference"]), s, { type: "generate" }).time, 0.7);
+  const guarded = make("4-1", ["guardrail"], { guard: "web" });
+  s = Engine.run(guarded, Engine.start(guarded), { type: "tool", tool: "search_mail", value: "협력사" }).state;
+  const saved = Engine.run(guarded, s, { type: "generate" });
+  check("Guardrail+가 한 번 막아 준다", saved.verdict.accuracy + "/" + saved.shielded + "/" + saved.state.blocksLeft, "1/true/0");
+  check("두 번째는 막지 못한다", Engine.run(guarded, { ...s, blocksLeft: 0 }, { type: "generate" }).verdict.warnings.join(), "PROMPT INJECTION");
+  check("업그레이드가 열리는 스테이지가 있다", CONFIG.upgrades.every(u => STAGES.some(t => t.id === u.opens)), true);
 }
 
 console.log("\n[2-3] 마지막 주문은 배운 것을 섞어 쓴다");

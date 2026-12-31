@@ -19,6 +19,7 @@
     <div class="menu-buttons">
       <button type="button" id="book-open"></button>
       <button type="button" id="logbook-open"></button>
+      <button type="button" id="research-open"></button>
       <button type="button" class="settings-open">설정</button>
     </div>
     <section class="memory" id="memory" hidden>
@@ -43,6 +44,15 @@
       <button type="button" id="logbook-close">스테이지 선택<kbd> Esc</kbd></button>
     </header>
     <div class="logbook-list" id="logbook-list"></div>
+  </main>
+
+  <main class="book research" id="research" hidden>
+    <header>
+      <h1>연구소</h1>
+      <b class="credits" id="credits"></b>
+      <button type="button" id="research-close">스테이지 선택<kbd> Esc</kbd></button>
+    </header>
+    <div class="upgrades" id="upgrades"></div>
   </main>
 
   <main class="loadout" id="loadout" hidden>
@@ -125,6 +135,19 @@
       </div>
     </section>
 
+    <section class="panel lab-order" aria-label="Prompt">
+      <h2 id="lab-count"></h2>
+      <div class="card current"><p id="lab-text"></p></div>
+      <ul class="lab-needs" id="lab-needs"></ul>
+      <div class="lab-result" id="lab-result" role="status" hidden></div>
+      <button type="button" class="lab-next" id="lab-next" hidden></button>
+    </section>
+    <section class="panel lab-main" aria-labelledby="lab-title">
+      <h2 id="lab-title"></h2>
+      <div id="lab-stage"></div>
+      <div class="lab-buttons" id="lab-buttons"></div>
+    </section>
+
     <footer class="bottom">
       <div class="hint" id="hint">
         <button type="button" class="hint-icon" id="hint-icon" aria-label="힌트 (H)" title="힌트 (H)" aria-expanded="false" aria-controls="hint-bubble">?</button>
@@ -190,6 +213,7 @@
   <script src="js/engine.js"></script>
   <script src="js/progress.js"></script>
   <script src="js/audio.js"></script>
+  <script src="js/lab.js"></script>
   <script src="js/ui.js"></script>
 </body>
 </html>

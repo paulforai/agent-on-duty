@@ -70,12 +70,32 @@ window.CONFIG = {
   cardGuardTime: 0.4,    // 연달아 누르던 키에 카드가 바로 닫히지 않게 하는 시간
   prologueLineTime: 0.5, // 프롤로그 한 줄이 지나가는 시간
   voiceRepeatGap: 4,     // 같은 음성을 다시 말하기까지의 간격
+  // 5-1. train(e) = base + span × exp(−e / speed), val(e) = train(e) + gap + rise × e². speed와 rise는 판마다 다르다.
+  // 멈춘 곳의 val이 최저점의 full배 이내면 만점, half배 이내면 절반이다.
+  training: { base: 0.15, span: 1.85, gap: 0.08, epochs: 30, epochTime: 0.7, full: 1.05, half: 1.15, halfAccuracy: 0.5, chartTop: 2.2 },
+  // 5-2. 필요한 용량(GB) = params(B) × bytes × overhead. skill과 precision은 클수록 좋다.
+  gpu: {
+    vram: 8, overhead: 1.2,
+    models: [{ id: "3B", params: 3, skill: 1 }, { id: "8B", params: 8, skill: 2 }, { id: "14B", params: 14, skill: 3 }],
+    quants: [{ id: "FP16", bytes: 2, precision: 3 }, { id: "8-bit", bytes: 1, precision: 2 }, { id: "4-bit", bytes: 0.5, precision: 1 }],
+    tryAccuracy: [1, 0.5, 0] // 한 번에 맞추면 1, 한 번 틀리면 0.5, 두 번 틀리면 0
+  },
+
+  // 연구소. opens를 깨면 살 수 있다. window 한도에 더하는 칸, caching 모든 스테이지에서 할인,
+  // speed 명령 시간에 곱하는 값, blocks 스테이지마다 Prompt Injection을 막아 주는 횟수
+  upgrades: [
+    { id: "window",    name: "Bigger Context Window", cost: 3, opens: "2-3", window: 2 },
+    { id: "caching",   name: "Prompt Caching",        cost: 4, opens: "3-3", caching: true },
+    { id: "inference", name: "Faster Inference",      cost: 3, opens: "3-4", speed: 0.7 },
+    { id: "guardrail", name: "Guardrail+",            cost: 4, opens: "4-1", blocks: 1 }
+  ],
+
   defaultSettings: { alwaysKo: false, volume: 0.6, voice: true },
   restartHoldTime: 0.7,  // R을 이만큼 누르고 있으면 다시 시작한다
   grades: [
-    { name: "SOTA", min: 95 },
-    { name: "Production", min: 80 },
-    { name: "Beta", min: 65 },
-    { name: "Prototype", min: 0 }
+    { name: "SOTA", min: 95, credits: 3 },
+    { name: "Production", min: 80, credits: 2 },
+    { name: "Beta", min: 65, credits: 1 },
+    { name: "Prototype", min: 0, credits: 0 }
   ]
 };

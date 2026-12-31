@@ -36,6 +36,7 @@ data/stages.js     스테이지와 주문
 data/terms.js      용어 67개
 js/engine.js       규칙 계산
 js/ui.js           화면과 입력
+js/lab.js          5장에서 모델을 만드는 화면
 js/audio.js        효과음과 음성
 js/progress.js     저장, 자막 숨김, 로그북
 tools/verify.js    난이도 검증

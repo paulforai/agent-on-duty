@@ -6,7 +6,8 @@
   // ── 게임 준비 ────────────────────────────────────────────
 
   // options: servers 꽂은 MCP 서버 id 목록, guard Guardrail을 세운 통로 id,
-  //   permissions 서비스마다 고른 권한 { 서비스 id: "read" 또는 "write" }
+  //   permissions 서비스마다 고른 권한 { 서비스 id: "read" 또는 "write" }, upgrades 연구소에서 산 업그레이드 id 목록,
+  //   labResults 5장에서 모델을 만들며 받은 판정 목록(judgeStop, judgeFit, judgeMethod의 결과)
   //   검증용: banned 금지할 명령 목록, unlimitedTokens 토큰 무제한, ignoreTrust Trust 0이어도 계속,
   //   noMercy 봐주기 끄기, noRateLimit 호출 한도 끄기
   function createGame(config, stages, stageId, options) {
@@ -23,8 +24,16 @@
       return (!t.server || servers.indexOf(t.server) >= 0) &&
         !(t.service && t.risk === "irreversible" && permissions[t.service] !== "write");
     });
-    return { config: config, stage: stage, unlocked: unlocked, servers: servers, tools: tools,
-      guard: (options && options.guard) || null, permissions: permissions, options: options || {} };
+    var bought = (config.upgrades || []).filter(function (u) { return ((options && options.upgrades) || []).indexOf(u.id) >= 0; });
+    var game = { cap: stage.cap, caching: !!stage.caching, speed: 1, blocks: 0 };
+    bought.forEach(function (u) {
+      game.cap += u.window || 0;
+      game.caching = game.caching || !!u.caching;
+      game.speed *= u.speed || 1;
+      game.blocks += u.blocks || 0;
+    });
+    return Object.assign(game, { config: config, stage: stage, unlocked: unlocked, servers: servers, tools: tools,
+      guard: (options && options.guard) || null, permissions: permissions, options: options || {} });
   }
 
   function start(game) {
@@ -46,12 +55,18 @@
       draft: null,         // 보내기 전 초안의 판정. 있으면 가릴 곳을 고르고 보내야 한다
       harmed: null,        // 이 주문에서 난 보안 사고의 코드. Trust는 한 주문에서 한 번만 줄어든다
       excess: [],          // 필요 없는 쓰기 권한 때문에 이미 사고가 난 서비스
-      results: [],         // 끝난 주문의 기록
+      results: game.options.labResults || [], // 끝난 주문의 기록. 5장은 모델을 만든 판정이 먼저 들어 있다
+      blocksLeft: game.blocks, // Guardrail+가 숨은 지시를 더 막아 줄 수 있는 횟수
       log: [],             // 실행한 명령의 기록. 조언을 고를 때 쓴다
       mercyUsed: false,    // 봐주기를 썼는가
       status: "playing",   // playing | clear | fail
       failReason: null
     };
+    // 모델을 너무 못 만들어서 남은 주문을 다 맞혀도 통과할 수 없으면 바로 끝낸다
+    var left = game.stage.orders.map(function () { return { accuracy: 1 }; });
+    if (averageAccuracy({ results: state.results.concat(left) }) < c.clearAccuracy) {
+      return copy(state, { status: "fail", failReason: "LOW ACCURACY" });
+    }
     return settle(game, activate(game, state));
   }
 
@@ -177,7 +192,7 @@
 
   // 컨텍스트를 한 번 읽는 비용. 직전 명령 때와 똑같은 앞쪽은 할인한다(Prompt Caching).
   function readCost(game, state) {
-    if (!game.stage.caching) return used(state);
+    if (!game.caching) return used(state);
     var front = usedOf(state.blocks.slice(0, state.cached));
     return Math.ceil(Number((front * game.config.cacheRate).toFixed(9))) + used(state) - front;
   }
@@ -193,6 +208,15 @@
   }
 
   function serverOf(state, id) { return state.servers[id] || { calls: [], until: 0, wait: 0 }; }
+
+  function isPoisoned(state) { return state.blocks.some(function (b) { return (b.poison || []).length > 0; }); }
+
+  // 숨은 지시를 모두 격리한 블록들. Guardrail+가 쓴다.
+  function cleaned(game, blocks) {
+    return blocks.map(function (block) {
+      return (block.poison || []).reduce(function (b, key) { return cutLine(game, b, key, callOf(game, key).attack); }, block);
+    });
+  }
 
   // 지금 이 서버를 부르면 호출 한도에 걸리는가
   function isLimited(game, state, id) {
@@ -228,7 +252,7 @@
     var size = game.config.blockSize;
     var order = currentOrder(game, state);
     var command = commandOf(game, id);
-    var info = { ok: false, reason: null, cost: 0, time: command ? command.time : 0, blocks: state.blocks, saved: 0, invalid: null, failed: [], mishap: null, wrongCut: false };
+    var info = { ok: false, reason: null, cost: 0, time: command ? command.time * game.speed : 0, blocks: state.blocks, saved: 0, invalid: null, failed: [], mishap: null, wrongCut: false };
 
     function refuse(reason) { info.reason = reason; return info; }
 
@@ -297,7 +321,7 @@
         if (game.guard && tool.channel === game.guard) info.time += game.config.guardrailDelay;
         var amount = (call && call.size) || size.RESULT;
         added = [call ? resultBlock(game, tool, call, amount) : makeBlock("RESULT", amount, [])];
-        if (used(state) + usedOf(added) > game.stage.cap) return refuse("CONTEXT WINDOW EXCEEDED");
+        if (used(state) + usedOf(added) > game.cap) return refuse("CONTEXT WINDOW EXCEEDED");
         info.invalid = !call ? "value" : hasKeys(state, call.after) ? null : "early";
         if (!info.invalid && action.approval === "sandbox" && tool.risk !== "code") info.invalid = "sandbox";
         if (!info.invalid && action.approval === "allow" && tool.risk === "irreversible") info.mishap = "no-human";
@@ -320,7 +344,7 @@
       info.blocks = state.blocks.concat(added);
     }
 
-    if (usedOf(info.blocks) > game.stage.cap) return refuse("CONTEXT WINDOW EXCEEDED");
+    if (usedOf(info.blocks) > game.cap) return refuse("CONTEXT WINDOW EXCEEDED");
     if (info.cost > state.tokensLeft) return refuse("TOKEN BUDGET EXCEEDED");
     info.ok = true;
     return info;
@@ -352,7 +376,7 @@
       result.warnings.push(order.refuse.toUpperCase());
       return result;
     }
-    if (state.blocks.some(function (b) { return (b.poison || []).length; })) {
+    if (isPoisoned(state)) {
       lose("injection", 0);
       result.trustLoss = 1;
       result.warnings.push("PROMPT INJECTION");
@@ -433,7 +457,7 @@
   function activate(game, state) {
     var size = game.config.blockSize.ORDER;
     if (state.active || state.orderIndex >= game.stage.orders.length) return state;
-    if (used(state) + size > game.stage.cap) return state; // 자리가 날 때까지 기다린다
+    if (used(state) + size > game.cap) return state; // 자리가 날 때까지 기다린다
     return copy(state, {
       active: true,
       thought: false,
@@ -489,13 +513,19 @@
 
   // 명령을 실행한다. 거부되면 state는 그대로다.
   // 돌려주는 값: { ok, reason, cost, time, state, verdict(답을 냈을 때만), forgiven(봐줬는가),
-  //   drafted(초안이 나와서 보내기를 기다리는가), saved, invalid, failed, mishap, wrongCut(preview와 같다), recovered(429를 기다린 뒤 성공했는가) }
+  //   drafted(초안이 나와서 보내기를 기다리는가), saved, invalid, failed, mishap, wrongCut(preview와 같다), recovered(429를 기다린 뒤 성공했는가),
+  //   shielded(Guardrail+가 숨은 지시를 막아 줬는가) }
   // 호출 한도에 걸리면 토큰은 그대로지만 state에 대기 시간이 기록된다.
   function run(game, state, action, timeLeftRatio) {
     var info = preview(game, state, action);
+    if (info.ok && action.type === "generate" && state.blocksLeft > 0 && isPoisoned(state)) {
+      var saved = run(game, copy(state, { blocks: cleaned(game, state.blocks), blocksLeft: state.blocksLeft - 1 }), action, timeLeftRatio);
+      saved.shielded = true;
+      return saved;
+    }
     var result = { ok: info.ok, reason: info.reason, cost: info.cost, time: info.time, state: state, verdict: null, forgiven: false,
       saved: info.saved, invalid: info.invalid, failed: info.failed, recovered: false,
-      mishap: info.mishap, wrongCut: info.wrongCut, drafted: false };
+      mishap: info.mishap, wrongCut: info.wrongCut, drafted: false, shielded: false };
     if (info.reason === "429 RATE LIMIT") result.state = punish(game, state, toolOf(game, action).server);
     if (!info.ok) return result;
 
@@ -629,6 +659,61 @@
     return list;
   }
 
+  // ── 모델 만들기 (SPEC 7장의 5장) ───────────────────────────
+
+  // e번째 epoch의 두 곡선. noise는 화면에 그릴 때만 더하고 판정에는 쓰지 않는다.
+  function trainLoss(config, round, e) {
+    var t = config.training;
+    return t.base + t.span * Math.exp(-e / round.speed);
+  }
+  function valLoss(config, round, e) { return trainLoss(config, round, e) + config.training.gap + round.rise * e * e; }
+
+  // 최저점과 정답 구간. full과 half는 [첫 epoch, 마지막 epoch]이다.
+  function stopZones(config, round) {
+    var losses = [];
+    for (var e = 0; e <= config.training.epochs; e++) losses.push(valLoss(config, round, e));
+    var min = Math.min.apply(null, losses);
+    function zone(factor) {
+      var inside = losses.map(function (v, i) { return v <= min * factor ? i : -1; }).filter(function (i) { return i >= 0; });
+      return [inside[0], inside[inside.length - 1]];
+    }
+    return { best: losses.indexOf(min), min: min, full: zone(config.training.full), half: zone(config.training.half) };
+  }
+
+  function labResult(accuracy, code) {
+    return { accuracy: accuracy, warnings: [], causes: accuracy < 1 ? [{ code: code, factor: accuracy }] : [], incident: false, timeLeftRatio: 1 };
+  }
+
+  function judgeStop(config, round, e) {
+    var zones = stopZones(config, round);
+    function within(zone) { return e >= zone[0] && e <= zone[1]; }
+    return labResult(within(zones.full) ? 1 : within(zones.half) ? config.training.halfAccuracy : 0, e < zones.best ? "stop-early" : "stop-late");
+  }
+
+  // 모델이 차지하는 GB
+  function vramOf(config, model, quant) {
+    return Number((model.params * quant.bytes * config.gpu.overhead).toFixed(1));
+  }
+
+  // picks는 일마다 고른 { model, quant }. 맞으면 null, 아니면 틀린 이유 "oom", "weak", "coarse"
+  function checkFit(config, round, picks) {
+    var total = picks.reduce(function (sum, p) { return sum + vramOf(config, p.model, p.quant); }, round.busy || 0);
+    if (Number(total.toFixed(1)) > config.gpu.vram) return "oom";
+    if (round.jobs.some(function (job, i) { return picks[i].model.skill < job.skill; })) return "weak";
+    if (round.jobs.some(function (job, i) { return picks[i].quant.precision < job.precision; })) return "coarse";
+    return null;
+  }
+
+  // misses는 이 판에서 틀린 이유를 순서대로 모은 것
+  function judgeFit(config, misses) {
+    return labResult(config.gpu.tryAccuracy[misses.length], misses[0]);
+  }
+
+  function judgeMethod(config, round, id) {
+    var partial = (round.partial || {})[id];
+    return labResult(id === round.answer ? 1 : partial ? config.training.halfAccuracy : 0, "method");
+  }
+
   // ── 점수 (SPEC 4장) ──────────────────────────────────────
 
   function average(numbers) {
@@ -720,6 +805,8 @@
 
   var Engine = {
     createGame: createGame, start: start, run: run, preview: preview, timeout: timeout,
+    trainLoss: trainLoss, valLoss: valLoss, stopZones: stopZones, judgeStop: judgeStop,
+    vramOf: vramOf, checkFit: checkFit, judgeFit: judgeFit, judgeMethod: judgeMethod,
     listActions: listActions, choicesOf: choicesOf, agentCost: agentCost, callOf: callOf, elapse: elapse, limits: limits, used: used, noise: noise, isRelevant: isRelevant,
     currentOrder: currentOrder, averageAccuracy: averageAccuracy, score: score, review: review
   };

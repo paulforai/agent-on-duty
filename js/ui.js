@@ -79,6 +79,12 @@
     "unused-think": "바로 답해도 되는 주문에 Think를 썼다.",
     "unused-example": "쓰지 않은 예시가 자리를 차지했다. 그 칸만큼 다음 명령이 모두 비싸졌다.",
     "never-cleaned": "한 번도 비우지 않았다. 쌓인 칸만큼 모든 명령이 비싸진다.",
+    "stop-early": "너무 일찍 멈췄다. 한 번 튀었다고 멈추지 말고, 노란 선이 이어서 오르는지 보자.",
+    "stop-late": "너무 늦게 멈췄다. 노란 선이 바닥을 지나 이어서 오르면 멈출 때다.",
+    "oom": "VRAM보다 큰 모델을 올렸다. 올리기 전에 GB를 더해 보자.",
+    "weak": "일에 비해 모델의 실력이 모자랐다. 큰 모델을 줄여서 쓰는 방법도 있다.",
+    "coarse": "너무 많이 줄여서 답이 뭉개졌다. 작은 모델을 덜 줄여서 쓰는 방법도 있다.",
+    "method": "가르칠 일과 찾아볼 일이 뒤바뀐 주문이 있었다. 얼마나 자주 바뀌는지, 몇 번 쓸지를 보자.",
     "heavy": "컨텍스트가 클 때 명령을 많이 썼다. 꼭 필요한 명령만 써 보자."
   };
   // 스테이지를 깨면 얻는 것
@@ -87,6 +93,12 @@
     "2-3": "MEMORY에 메모 하나가 남았다."
   };
   var REWARD_EVENT = { "2-2": "reranker", "2-3": "memory" };
+  var UPGRADE_TEXT = {
+    "window": "모든 스테이지의 컨텍스트 창이 2K 늘어난다.",
+    "caching": "직전에 읽은 앞쪽 블록의 비용이 모든 스테이지에서 10%가 된다.",
+    "inference": "모든 명령이 30% 빨리 끝난다. 사람을 기다리는 시간은 그대로다.",
+    "guardrail": "스테이지마다 Prompt Injection을 한 번 막아 준다."
+  };
   var MEMORY_STAGE = "2-3";
   var MEMORY_KEY = "talk:plan2";
 
@@ -127,6 +139,12 @@
   function fill(node, children) { node.replaceChildren.apply(node, children); }
   function commandById(id) { return CONFIG.commands.concat(CONFIG.extraCommands).find(function (c) { return c.id === id; }); }
 
+  // 새 게임을 만든다. 연구소에서 산 것은 언제나 함께 적용한다.
+  function createGame(stageId, options) {
+    return Engine.createGame(CONFIG, STAGES, stageId, Object.assign({ upgrades: Progress.upgrades() }, options));
+  }
+  function isPlaying() { return Lab.isActive() || (!!state && state.status === "playing"); }
+
   // ── 스테이지 선택 ────────────────────────────────────────
 
   function showSelect() {
@@ -134,16 +152,20 @@
     clearCards();
     Sound.hush();
     game = state = running = null;
+    Lab.stop();
+    paused = false;
     resetMenu();
     cancelHold();
     el("play").hidden = true;
     el("book").hidden = true;
     el("logbook").hidden = true;
+    el("research").hidden = true;
     el("prologue").hidden = true;
     el("skill").hidden = true;
     el("loadout").hidden = true;
     el("select").hidden = false;
     el("book-open").textContent = "SKILL BOOK " + STAGES.filter(isCleared).length + "/" + STAGES.length;
+    el("research-open").textContent = "연구소 크레딧 " + Progress.credits();
     el("logbook-open").textContent = "LOGBOOK " + TERMS.filter(isMet).length + "/" + TERMS.length;
     var target = null;
     fill(el("stage-list"), STAGES.map(function (stage, index) {
@@ -242,6 +264,39 @@
     window.scrollTo(0, 0);
   }
 
+  // ── 연구소 ──────────────────────────────────────────────
+
+  function openResearch() {
+    el("select").hidden = true;
+    el("research").hidden = false;
+    renderResearch();
+    (el("upgrades").querySelector("button:enabled") || el("research-close")).focus();
+    window.scrollTo(0, 0);
+  }
+
+  function renderResearch() {
+    var bought = Progress.upgrades();
+    el("credits").textContent = "크레딧 " + Progress.credits();
+    fill(el("upgrades"), CONFIG.upgrades.map(function (upgrade) {
+      var open = !!Progress.bestOf(upgrade.opens);
+      var owned = bought.indexOf(upgrade.id) >= 0;
+      var short = upgrade.cost - Progress.credits();
+      var button = make("button", "upgrade" + (owned ? " owned" : open ? "" : " locked"));
+      button.type = "button";
+      button.disabled = !open || owned || short > 0;
+      button.append(make("b", "", upgrade.name), make("span", "", UPGRADE_TEXT[upgrade.id]),
+        make("span", "price", !open ? "🔒 " + upgrade.opens + "을 깨면 열린다" : owned ? "적용 중"
+          : "크레딧 " + upgrade.cost + (short > 0 ? " (" + short + " 모자람)" : "")));
+      button.addEventListener("click", function () {
+        if (!Progress.buy(upgrade)) return;
+        Sound.effect("clear");
+        renderResearch();
+        (el("upgrades").querySelector("button:enabled") || el("research-close")).focus();
+      });
+      return button;
+    }));
+  }
+
   // ── 프롤로그 ─────────────────────────────────────────────
 
   var prologueTimer = null;
@@ -322,6 +377,7 @@
     cardOpen = !!en;
     el("term-layer").hidden = !cardOpen;
     if (!en) {
+      if (Lab.isActive()) render();
       if (state && state.status === "playing") {
         render(); // 카드로 본 뒤에 나타나는 도장이 바로 보이게 한다
         if (running) showRunning();
@@ -357,14 +413,14 @@
     el("set-voice").checked = !Progress.setting("voice");
     el("set-volume").value = Math.round(Progress.setting("volume") * 100);
     el("set-volume-value").textContent = el("set-volume").value;
-    el("replay-prologue").hidden = !!state; // 플레이 중에는 프롤로그로 나가지 않는다
+    el("replay-prologue").hidden = !!game; // 플레이 중에는 프롤로그로 나가지 않는다
     el("settings").showModal();
   }
 
   // ── 스테이지 시작 ────────────────────────────────────────
 
   function beginStage(stageId) {
-    game = Engine.createGame(CONFIG, STAGES, stageId);
+    game = createGame(stageId);
     titles = Object.assign({}, window.TALK_TITLES);
     (game.stage.examples || []).forEach(function (e) { titles[e.key] = e.title; });
     game.stage.orders.forEach(function (order) {
@@ -383,8 +439,40 @@
     cancelHold();
     hideHint();
     clearCards();
-    if (loadoutOf(game.stage)) showLoadout();
+    if (game.stage.lab) startLab();
+    else if (loadoutOf(game.stage)) showLoadout();
     else enterStage();
+  }
+
+  // 5장: 모델부터 만들고, 그 판정을 안고 주문으로 넘어간다
+  function startLab() {
+    state = null;
+    stopRunning();
+    resetMenu();
+    Sound.hush();
+    openPlay();
+    el("play").classList.add("lab-mode");
+    notify(game.stage.intro);
+    Lab.start(game.stage.lab, {
+      frozen: isFrozen, notify: notify, meet: meetTerms, refresh: render,
+      done: function (results) {
+        game = createGame(game.stage.id, { labResults: results });
+        enterStage();
+      }
+    });
+  }
+
+  // 플레이 화면을 처음 상태로 연다
+  function openPlay() {
+    el("loadout").hidden = true;
+    el("play").hidden = false;
+    el("play").classList.remove("paused");
+    paused = false;
+    // 아직 깨지 않은 스테이지에서는 물음표가 눈에 띄게 깜빡인다
+    el("hint-icon").classList.toggle("fresh", !Progress.bestOf(game.stage.id));
+    el("report").hidden = true;
+    el("skill").hidden = true;
+    if (document.activeElement) document.activeElement.blur();
   }
 
   // ── 시작 전에 고르기 (MCP 서버, Guardrail, 권한) ──────────────
@@ -471,7 +559,7 @@
     if (!isLoadoutReady()) return;
     var chosen = loadoutOf(game.stage).items.map(function (s) { return s.id; })
       .filter(function (id) { return plugged.indexOf(id) >= 0; });
-    game = Engine.createGame(CONFIG, STAGES, game.stage.id, {
+    game = createGame(game.stage.id, {
       servers: game.stage.slots ? chosen : [],
       guard: game.stage.channels ? chosen[0] : null,
       permissions: Object.assign({}, permits)
@@ -480,26 +568,21 @@
   }
 
   function enterStage() {
-    el("loadout").hidden = true;
-    el("play").hidden = false;
+    openPlay();
+    el("play").classList.remove("lab-mode");
     state = Engine.start(game);
     stopRunning();
     costsBefore = {};
     resetMenu();
     opened = [];
     exposed = {};
-    paused = false;
     clockOrder = -1;
     syncClock();
-    // 아직 깨지 않은 스테이지에서는 물음표가 눈에 띄게 깜빡인다
-    el("hint-icon").classList.toggle("fresh", !Progress.bestOf(game.stage.id));
-    el("report").hidden = true;
-    el("skill").hidden = true;
     el("last-output").textContent = "";
     el("output-tag").textContent = "";
-    if (document.activeElement) document.activeElement.blur();
-    notify(game.stage.intro);
+    notify(game.stage.work || game.stage.intro);
     render();
+    if (state.status !== "playing") showReport(); // 모델을 너무 못 만들어서 더 할 필요가 없다
   }
 
   // ── 알림 줄 ──────────────────────────────────────────────
@@ -533,15 +616,16 @@
 
   function render() {
     var stage = game.stage;
+    el("stage-name").textContent = "Stage " + stage.id + "\n" + stage.name;
+    fill(el("pause"), [document.createTextNode(paused ? "계속" : "일시정지"), make("kbd", "", " Space")]);
+    if (Lab.isActive()) return Lab.render();
     var order = Engine.currentOrder(game, state);
     var waiting = !state.active && state.status === "playing";
     var next = stage.orders[state.orderIndex + 1];
 
     el("tokens").textContent = state.tokensLeft + "K";
-    el("context").textContent = Engine.used(state) + "K/" + stage.cap + "K";
+    el("context").textContent = Engine.used(state) + "K/" + game.cap + "K";
     el("trust").textContent = "♥".repeat(state.trust) + "♡".repeat(CONFIG.startTrust - state.trust);
-    el("stage-name").textContent = "Stage " + stage.id + "\n" + stage.name;
-    fill(el("pause"), [document.createTextNode(paused ? "계속" : "일시정지"), make("kbd", "", " Space")]);
 
     el("order-card").classList.toggle("waiting", waiting);
     el("order-current").textContent = order ? order.text
@@ -624,14 +708,14 @@
     var after = running ? running.info.blocks : state.blocks;
     state.blocks.forEach(function (block, i) {
       var leaving = after.indexOf(block) < 0;
-      var cached = game.stage.caching && i < state.cached;
+      var cached = game.caching && i < state.cached;
       addCells(cells, block, blockClass(block, order) + " filled" + (leaving ? " leaving" : "") + (cached ? " cached" : ""), true);
     });
     after.forEach(function (block) {
       if (state.blocks.indexOf(block) < 0) addCells(cells, block, "incoming filled");
     });
-    while (cells.length < game.stage.cap) cells.push(make("div", "cell empty"));
-    el("cells").classList.toggle("dense", game.stage.cap > 16);
+    while (cells.length < game.cap) cells.push(make("div", "cell empty"));
+    el("cells").classList.toggle("dense", game.cap > 16);
     fill(el("cells"), cells);
   }
 
@@ -1054,6 +1138,7 @@
       if (result.wrongCut) warn(["WRONG CUT"]);
       else notify("숨은 지시를 격리했다. 나머지 글은 그대로 쓸 수 있다");
     }
+    if (result.shielded) notify("Guardrail+가 숨은 지시를 막아 줬다. 이 스테이지에서는 한 번뿐이다");
     if (result.drafted) {
       el("output-tag").textContent = "DRAFT";
       el("last-output").textContent = "";
@@ -1201,6 +1286,7 @@
 
   // seconds만큼 시간을 보낸다. 명령 완료와 시간 초과 중 먼저 오는 것부터 처리한다.
   function advance(seconds) {
+    if (Lab.isActive() && !isFrozen()) return Lab.advance(seconds);
     if (!state || isFrozen() || state.status !== "playing") return;
     var step = seconds;
     if (running) step = Math.min(step, running.info.time - running.elapsed);
@@ -1226,7 +1312,7 @@
   }
 
   function setPaused(value) {
-    if (!state || state.status !== "playing" || paused === value) return;
+    if (!isPlaying() || paused === value) return;
     paused = value;
     el("play").classList.toggle("paused", paused);
     render();
@@ -1246,7 +1332,7 @@
   }
 
   function openHint() {
-    if (!state || state.status !== "playing") return;
+    if (!isPlaying()) return;
     fill(el("hint-items"), window.HINTS[game.stage.id].map(function (hint) {
       var command = commandById(hint.target);
       var item = make("div", "hint-item");
@@ -1293,6 +1379,8 @@
     var cleared = state.status === "clear";
     var finished = cleared || state.failReason === "LOW ACCURACY";
     var score = Engine.score(game, state);
+    var creditsBefore = Progress.credits();
+    var firstClear = cleared && !Progress.bestOf(stage.id);
     var isBest = cleared && Progress.record(stage.id, score);
     var best = Progress.bestOf(stage.id);
     var advice = Engine.review(game, state);
@@ -1315,7 +1403,10 @@
     el("report-best").textContent = isBest ? "최고 기록 갱신!"
       : best ? "최고 기록 " + best.grade + " " + best.points : "";
     el("report-advice").textContent = advice ? "다음에는: " + ADVICE[advice] : "";
-    el("report-reward").textContent = cleared && REWARD[stage.id] || "";
+    var gained = Progress.credits() - creditsBefore;
+    var opened = firstClear && CONFIG.upgrades.find(function (u) { return u.opens === stage.id; });
+    el("report-reward").textContent = !cleared ? "" : [REWARD[stage.id], gained > 0 && "크레딧 +" + gained,
+      opened && "연구소에 " + opened.name + "가 열렸다."].filter(Boolean).join("\n");
     // 클리어했으면 SKILL BOOK 창으로 이어진다
     el("report-continue").hidden = !cleared;
     el("report-leave").hidden = cleared;
@@ -1384,7 +1475,7 @@
   document.addEventListener("keydown", function (event) {
     // Enter를 누르고 있을 때 창이 연달아 넘어가지 않게 한다
     if (event.code === "Enter" && event.repeat) event.preventDefault();
-    if (event.code === "Escape" && !settingsOpen && !(el("book").hidden && el("logbook").hidden)) showSelect();
+    if (event.code === "Escape" && !settingsOpen && !(el("book").hidden && el("logbook").hidden && el("research").hidden)) showSelect();
     if (event.ctrlKey || event.altKey || event.metaKey || settingsOpen) return;
     if (!el("loadout").hidden) {
       var slot = CONFIG.commands.findIndex(function (c) { return c.code === event.code; });
@@ -1392,7 +1483,7 @@
       else if (slot >= 0 && !event.repeat) togglePlug(slot);
       return;
     }
-    if (!state || state.status !== "playing") return;
+    if (!isPlaying()) return;
     // 한글 입력 상태에서도 되도록 event.key가 아니라 event.code로 본다
     var code = event.code;
     var index = CONFIG.commands.findIndex(function (c) { return c.code === code; });
@@ -1403,9 +1494,10 @@
 
     if (code === "Space") togglePause();
     else if (code === "KeyH") toggleHint();
+    else if (code === "Escape") { if (hintOpen) closeHint(); else if (state) closeMenu(); }
+    else if (Lab.isActive() && code !== "KeyR") { if (!isFrozen()) Lab.press(code); }
     else if (code === "KeyV") inspect();
     else if (code === "KeyF") refuse();
-    else if (code === "Escape") { if (hintOpen) closeHint(); else closeMenu(); }
     else if (code === "KeyR") {
       cancelHold();
       el("restart-now").classList.add("holding");
@@ -1418,7 +1510,7 @@
   document.addEventListener("keyup", function (event) {
     if (event.code === "KeyR") cancelHold();
     // 버튼에 초점이 있을 때 Space가 그 버튼까지 누르지 않게 한다
-    if (event.code === "Space" && state && state.status === "playing") event.preventDefault();
+    if (event.code === "Space" && isPlaying()) event.preventDefault();
   });
   window.addEventListener("blur", cancelHold);
   document.addEventListener("visibilitychange", function () {
@@ -1445,6 +1537,8 @@
 
   el("loadout-start").addEventListener("click", startPlugged);
   el("loadout-leave").addEventListener("click", showSelect);
+  el("research-open").addEventListener("click", openResearch);
+  el("research-close").addEventListener("click", showSelect);
   el("logbook-open").addEventListener("click", openLogbook);
   el("logbook-close").addEventListener("click", showSelect);
   el("prologue-start").addEventListener("click", function () {
